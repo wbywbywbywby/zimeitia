@@ -34,6 +34,7 @@ async def lifespan(app: FastAPI):
         from app.mock import DEMO_BRIEF, MockRuntime
         runtime = MockRuntime()
         app.state.demo = await runtime.services.projects.create(DEMO_BRIEF, "宠物研究所")
+        runtime.demo_project_id = app.state.demo["project_id"]
         await runtime.queue.join()
         if (await runtime.services.projects.get(app.state.demo["project_id"]))["status"] == "failed":
             await runtime.close()
@@ -93,6 +94,9 @@ async def health(request: Request):
         模拟模式返回内存模式标识，正式模式执行一次数据库查询后返回连接状态。
     """
     if getattr(request.app.state, "mock_mode", False):
-        return {"status": "ok", "database": "mock", "llm": "local", "publisher": "test"}
+        model = request.app.state.runtime.llm
+        return {"status": "ok", "database": "mock", "llm": getattr(model, "model", "local"), "publisher": "test"}
     await request.app.state.runtime.db.fetch_one("SELECT 1 AS ok")
-    return {"status": "ok", "database": "postgresql", "publisher": request.app.state.runtime.settings.publisher_provider}
+    runtime = request.app.state.runtime
+    return {"status": "ok", "database": "postgresql", "llm": getattr(runtime.llm, "model", "local"),
+            "publisher": runtime.settings.publisher_provider}

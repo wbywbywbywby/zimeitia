@@ -60,11 +60,16 @@ class Settings(BaseSettings):
             raise ValueError("每个操作人都需要独立且非空的密钥")
         return operators
 
-    # local 使用内置模板，openai_compatible 通过 HTTP 调用外部模型。
-    llm_provider: str = Field(default="local", alias="LLM_PROVIDER")
+    # auto 在密钥为空时使用本地模板，有密钥时调用配置的文本接口。
+    llm_provider: Literal["local", "auto", "openai_compatible"] = Field(default="local", alias="LLM_PROVIDER")
     llm_base_url: str = Field(default="https://api.openai.com/v1", alias="LLM_BASE_URL")
-    llm_api_key: str | None = Field(default=None, alias="LLM_API_KEY")
+    llm_api_key: SecretStr | None = Field(default=None, alias="LLM_API_KEY")
     llm_model: str = Field(default="gpt-4.1-mini", alias="LLM_MODEL")
+    @property
+    def use_local_llm(self) -> bool:
+        """自动模式下空密钥保留离线体验，显式指定外部接口时必须提供密钥。"""
+        return self.llm_provider == "local" or (self.llm_provider == "auto" and not self.llm_api_key)
+
     # 公众号配置按目标账号编号查找。发布器默认使用测试模式。
     wechat_accounts: dict[str, WechatAccount] = Field(default_factory=dict, alias="WECHAT_ACCOUNTS")
     publisher_provider: str = Field(default="test", alias="PUBLISHER_PROVIDER")

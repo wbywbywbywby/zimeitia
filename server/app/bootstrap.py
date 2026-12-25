@@ -24,7 +24,7 @@ from app.core.services.reviews import ReviewService
 from app.core.services.topics import TopicService
 from app.infrastructure.database import Database
 from app.infrastructure.jobs import JobQueue
-from app.infrastructure.models import LocalLLM, OpenAICompatibleLLM
+from app.infrastructure.models import build_llm
 from app.infrastructure.publishers import build_publisher
 from app.infrastructure.rendering import CardRenderer
 from app.infrastructure.storage import FileStorage
@@ -89,7 +89,7 @@ async def create_runtime(settings: Settings | None = None, *, setup_checkpoint: 
     # 迁移和正常初始化可以检查检查点表。业务表由 app/migrate.py 另行创建。
     if setup_checkpoint:
         await checkpointer.setup()
-    llm = LocalLLM() if settings.llm_provider == "local" else OpenAICompatibleLLM(settings)
+    llm = build_llm(settings)
     publisher = build_publisher(settings)
     storage = FileStorage(settings.storage_path)
     renderer = CardRenderer(settings.font_path, settings.card_template_path)

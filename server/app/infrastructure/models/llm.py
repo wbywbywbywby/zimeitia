@@ -12,6 +12,7 @@ from typing import Any, Protocol
 import httpx
 
 from app.config import Settings
+from app.core.errors import DomainError
 from app.core.prompts.editor import EDITOR_SYSTEM
 from app.core.prompts.topics import GENERATE_TOPICS
 from app.core.prompts.draft import WRITE_DRAFT
@@ -252,6 +253,11 @@ class LocalLLM:
         }
 
 
+def _has_text(item: Any, *fields: str) -> bool:
+    """检查模型生成的必填文字字段，避免空值进入数据库或工作流。"""
+    return isinstance(item, dict) and all(isinstance(item.get(field), str) and item[field].strip() for field in fields)
+
+
 class OpenAICompatibleLLM:
     def __init__(self, settings: Settings) -> None:
         """
@@ -261,9 +267,12 @@ class OpenAICompatibleLLM:
             settings: 服务配置。
         """
         if not settings.llm_api_key:
-            raise ValueError("LLM_API_KEY is required when LLM_PROVIDER=openai_compatible")
+            raise ValueError("请在 server/.env 中填写 LLM_API_KEY")
         self.base_url = settings.llm_base_url.rstrip("/")
-        self.api_key = settings.llm_api_key
+        self.api_key = settings.llm_api_key.get_secret_value().strip()
+        if not self.api_key:
+            raise ValueError("请在 server/.env 中填写 LLM_API_KEY")
+        self.deepseek = self.base_url in {"https://api.deepseek.com", "https://api.deepseek.com/v1"}
         self.model = settings.llm_model
         self.client = httpx.AsyncClient(timeout=90)
 
@@ -282,25 +291,50 @@ class OpenAICompatibleLLM:
         Returns:
             模型生成的结构化结果，由具体任务方法读取所需字段。
         """
-        response = await self.client.post(
-            f"{self.base_url}/chat/completions",
-            headers={"Authorization": f"Bearer {self.api_key}"},
-            json={
-                "model": self.model,
-                "temperature": 0.4,
-                "response_format": {"type": "json_object"},
-                "messages": [
-                    {
-                        "role": "system",
-                        "content": EDITOR_SYSTEM,
-                    },
-                    {"role": "user", "content": json.dumps({"task": task, "input": payload}, ensure_ascii=False, default=str)},
-                ],
-            },
-        )
-        response.raise_for_status()
-        content = response.json()["choices"][0]["message"]["content"]
-        return json.loads(content)
+        request = {
+            "model": self.model,
+            "temperature": 0 if self.deepseek else 0.4,
+            "response_format": {"type": "json_object"},
+            "messages": [
+                {"role": "system", "content": EDITOR_SYSTEM},
+                {"role": "user", "content": json.dumps({"task": task, "input": payload}, ensure_ascii=False, default=str)},
+            ],
+        }
+        if self.deepseek:
+            # DeepSeek 默认开启思考模式，关闭后 temperature 才会生效。
+            request["thinking"] = {"type": "disabled"}
+            request["max_tokens"] = 8192
+        try:
+            response = await self.client.post(
+                f"{self.base_url}/chat/completions",
+                headers={"Authorization": f"Bearer {self.api_key}"},
+                json=request,
+            )
+        except httpx.TimeoutException:
+            raise DomainError("llm_timeout", "文字模型请求超时，请稍后重试", status_code=504) from None
+        except httpx.HTTPError:
+            raise DomainError("llm_unreachable", "无法连接文字模型接口，请检查网络和接口地址", status_code=502) from None
+
+        if not response.is_success:
+            # 错误信息会写入任务记录，只保留状态码和可操作的说明。
+            message = {
+                401: "请检查 LLM_API_KEY",
+                402: "请检查模型账户余额",
+                403: "请检查模型访问权限",
+                429: "请求过于频繁，请稍后重试",
+            }.get(response.status_code, "请检查模型名称和接口配置")
+            raise DomainError("llm_api_error", f"文字模型返回 HTTP {response.status_code}，{message}", status_code=502)
+
+        try:
+            choice = response.json()["choices"][0]
+            if choice.get("finish_reason") == "length":
+                raise DomainError("llm_truncated", "文字模型输出超出长度限制，请缩短创作要求", status_code=502)
+            result = json.loads(choice["message"]["content"])
+            if not isinstance(result, dict):
+                raise ValueError("expected JSON object")
+            return result
+        except (KeyError, IndexError, TypeError, ValueError, AttributeError):
+            raise DomainError("llm_invalid_response", "文字模型未返回有效的 JSON 内容", status_code=502) from None
 
     async def generate_topics(self, brief: dict[str, Any], previous_titles: list[str], batch_no: int) -> list[dict[str, str]]:
         """
@@ -315,7 +349,12 @@ class OpenAICompatibleLLM:
             模型生成的候选题列表。
         """
         data = await self._generate_json(GENERATE_TOPICS, {"brief": brief, "previous_titles": previous_titles, "batch_no": batch_no})
-        return data["topics"]
+        topics = data.get("topics")
+        if not isinstance(topics, list) or len(topics) < 2 or not all(
+            _has_text(item, "title", "angle", "reason") for item in topics
+        ):
+            raise DomainError("llm_invalid_topics", "文字模型返回的候选选题不完整", status_code=502)
+        return topics
 
     async def write_draft(self, brief: dict[str, Any], topic: dict[str, Any], feedback: str | None = None, parent: dict[str, Any] | None = None) -> dict[str, Any]:
         """
@@ -330,8 +369,15 @@ class OpenAICompatibleLLM:
         Returns:
             模型返回的标题、正文和主张数据。
         """
-        data = await self._generate_json(WRITE_DRAFT, {"brief": brief, "topic": topic, "feedback": feedback, "parent": parent})
-        return data
+        # 改稿只发送内容和主张，内部版本状态及核查记录留在本地。
+        previous = {k: parent[k] for k in ("title", "body", "claims")} if parent else None
+        data = await self._generate_json(WRITE_DRAFT, {"brief": brief, "topic": topic, "feedback": feedback, "parent": previous})
+        claims = data.get("claims")
+        if not _has_text(data, "title", "body") or not isinstance(claims, list) or not all(
+            _has_text(item, "id", "text", "risk") for item in claims
+        ):
+            raise DomainError("llm_invalid_draft", "文字模型返回的稿件缺少标题、正文或主张字段", status_code=502)
+        return {"title": data["title"], "body": data["body"], "claims": claims}
 
     async def plan_xhs(self, brief: dict[str, Any], manuscript: dict[str, Any]) -> dict[str, Any]:
         """
@@ -344,4 +390,14 @@ class OpenAICompatibleLLM:
         Returns:
             包含卡片、文案和标签的模型响应。
         """
+        if self.deepseek:
+            # 这次只接入选题、写稿和改稿。图片卡片沿用离线规划。
+            return await LocalLLM().plan_xhs(brief, manuscript)
         return await self._generate_json(PLAN_XHS, {"brief": brief, "manuscript": manuscript})
+
+
+def build_llm(settings: Settings) -> LocalLLM | OpenAICompatibleLLM:
+    """按配置选择文字模型。密钥留空时，自动模式继续使用本地模板。"""
+    if settings.use_local_llm:
+        return LocalLLM()
+    return OpenAICompatibleLLM(settings)

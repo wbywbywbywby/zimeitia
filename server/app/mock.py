@@ -1,7 +1,7 @@
 """
 本地模拟模式。
 
-用一个进程运行 API 和后台任务，使用内存检查点、离线模型、测试发布器及临时文件。
+用一个进程运行 API 和后台任务，使用内存检查点、可配置的文字模型、测试发布器及临时文件。
 数据只在当前进程内有效。模拟服务与正式服务共用工作流节点，业务记录保存在字典里。
 """
 
@@ -12,7 +12,7 @@ from tempfile import TemporaryDirectory
 
 from langgraph.checkpoint.memory import InMemorySaver
 
-from app.config import Settings
+from app.config import Settings, get_settings
 from app.core.channels.wechat.service import render_article
 from app.core.errors import require
 from app.core.graph import build_graph
@@ -21,7 +21,7 @@ from app.core.runner import WorkflowRunner
 from app.core.services.evidence import VERIFIED_TYPES
 from app.core.services.manuscripts import normalize_claims
 from app.core.services.publishing import build_archive, validate_link
-from app.infrastructure.models import LocalLLM
+from app.infrastructure.models import LocalLLM, build_llm
 from app.infrastructure.models.llm import compact_summary
 from app.infrastructure.publishers.base import TestPublisher
 from app.infrastructure.rendering import CardRenderer
@@ -67,7 +67,10 @@ class MockRuntime:
         )
         self.temp = TemporaryDirectory(prefix="zimeitiai-mock-")
         self.storage = FileStorage(Path(self.temp.name))
-        self.llm = LocalLLM()
+        # 只接入文字模型，模拟数据和发布器始终保留在本地。
+        self.llm = build_llm(get_settings())
+        self.local_model = LocalLLM()
+        self.demo_project_id = None
         self.publisher = TestPublisher()
         self.renderer = CardRenderer(self.settings.font_path)
         # 每个字典按记录编号索引，项目、稿件和审核记录通过各自的编号关联。
@@ -96,6 +99,8 @@ class MockRuntime:
         await self.queue.join()
         self.worker.cancel()
         await asyncio.gather(self.worker, return_exceptions=True)
+        if hasattr(self.llm, "close"):
+            await self.llm.close()
         self.temp.cleanup()
 
     def enqueue(self, project_id, action, payload=None):
@@ -310,7 +315,9 @@ class MockTopics(MockService):
         titles = [topic["title"] for batch in self.data.batches.values()
                   if self.project(batch["project_id"])["brand_id"] == brand for topic in batch["topics"]]
         number = len(batches) + 1
-        candidates = await self.data.llm.generate_topics(brief, titles, number)
+        # 启动时预置的示例选题不需要调用付费接口。
+        model = self.data.local_model if project_id == self.data.demo_project_id and number == 1 else self.data.llm
+        candidates = await model.generate_topics(brief, titles, number)
         batch_id = new_id("batch")
         batch = dict(id=batch_id, batch_id=batch_id, project_id=project_id, batch_no=number,
                      topics=[dict(item, id=new_id("topic"), batch_id=batch_id) for item in candidates])
@@ -345,7 +352,8 @@ class MockManuscripts(MockService):
     async def write(self, project_id, brief, topic, source_set_id, parent_id=None, feedback=None):
         """保存一个新的稿件版本。"""
         parent = lookup(self.data.drafts, parent_id) if parent_id else None
-        content = await self.data.llm.write_draft(brief, topic, feedback, parent)
+        references = self.data.sources[source_set_id]["sources"]
+        content = await self.data.llm.write_draft({**brief, "references": references}, topic, feedback, parent)
         content["claims"] = normalize_claims(content["body"], content["claims"])
         draft = dict(**content, id=new_id("draft"), project_id=project_id,
                      version_no=len(await self.list_versions(project_id)) + 1, parent_id=parent_id,
@@ -497,7 +505,7 @@ class MockChannel(MockService):
         product = dict(id=product_id, project_id=project_id, source_version_id=approved_version_id,
                        channel=self.channel, version_no=1, status="ready", error=None)
         if self.channel == "xhs":
-            plan = await self.data.llm.plan_xhs(brief, draft)
+            plan = await self.data.local_model.plan_xhs(brief, draft)
             images = []
             for card in plan["cards"]:
                 png, metadata = self.data.renderer.render(card, self.data.brands[brand_id])

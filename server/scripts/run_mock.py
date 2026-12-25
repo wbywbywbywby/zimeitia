@@ -2,7 +2,7 @@
 本地模拟启动入口。
 
 由 start-mock.bat 调用。在同一个进程中启动 API、模拟工作流和后台任务。
-默认检查 8000 端口，若已有旧版服务或端口被占用则尝试 8001。
+默认检查 8000 端口，若已有旧版服务或端口被占用则依次尝试 8001 和 8002。
 """
 import argparse
 import threading
@@ -13,6 +13,7 @@ import httpx
 
 from run_api import run
 from app.main import app
+from app.config import get_settings
 from app.mock import DEMO_BRIEF
 
 
@@ -29,8 +30,12 @@ def mock_status(port: int, expected: dict) -> str:
     """
     try:
         with httpx.Client(base_url=f"http://127.0.0.1:{port}", timeout=1, trust_env=False) as client:
-            if client.get("/health").json().get("database") != "mock":
+            health = client.get("/health").json()
+            if health.get("database") != "mock":
                 return "occupied"
+            settings = get_settings()
+            if health.get("llm") != ("local" if settings.use_local_llm else settings.llm_model):
+                return "outdated"
             paths = client.get("/openapi.json").json()["paths"]
             for path, methods in expected.items():
                 for method, operation in methods.items():
@@ -92,9 +97,13 @@ if __name__ == "__main__":
     expected = app.openapi()["paths"]
     port = args.port if args.port is not None else 8000
     status = mock_status(port, expected)
-    if args.port is None and status in {"outdated", "occupied"}:
-        port = 8001
-        status = mock_status(port, expected)
+    if args.port is None:
+        # 旧模拟服务可能仍在保留用户数据，换端口启动匹配当前模型的实例。
+        for candidate in (8001, 8002):
+            if status in {"ready", "free"}:
+                break
+            port = candidate
+            status = mock_status(port, expected)
     if status in {"outdated", "occupied"}:
         parser.error(f"Port {port} is in use. Choose another port with --port.")
 

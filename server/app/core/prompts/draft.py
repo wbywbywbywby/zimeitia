@@ -2,4 +2,11 @@
 写稿和改稿共用的输出约定。调用方在改稿时额外传入父稿与修改意见。
 """
 
-WRITE_DRAFT = "写完整中文长文，返回 title、body、claims；每个 claim 含 id、text（逐字引用正文的完整主张）、risk(general/medical)"
+WRITE_DRAFT = (
+    '围绕选题写完整中文长文。若有父稿，结合修改意见输出修订后的完整文章。'
+    '正文用 Markdown，第一行用 # 标题，随后至少三个 ## 小节，每节有正文。'
+    '请逐条列出主张，id 为唯一字符串，text 逐字引用正文，risk 为 general 或 medical。'
+    '诊疗内容须保留“不能替代专业兽医诊疗”的提示。仅返回 JSON，格式示例：'
+    '{"title":"标题","body":"# 标题\\n\\n## 小节标题\\n\\n正文。",'
+    '"claims":[{"id":"claim-1","text":"正文。","risk":"general"}]}。'
+)

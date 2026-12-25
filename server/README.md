@@ -6,9 +6,15 @@ FastAPI + LangGraph 1.x + PostgreSQL 的四层架构服务端。FastAPI 负责�
 
 双击 `server/start-mock.bat`，或在 `server/` 下运行 `uv run --locked python scripts\run_mock.py`。已有 .venv 时，批处理直接使用其中的 Python。首次安装依赖需要 uv。
 
-双击启动后会自动打开接口页面。默认使用 8000，如果该端口已有旧版模拟服务或被占用，会尝试 8001。以窗口显示的地址为准，访问同一端口的 `/demo` 可查看示例项目和待办。按 Ctrl+C 停止本次启动的服务。可用 `--port` 指定端口。
+双击启动后会自动打开接口页面。默认使用 8000，如果该端口已有旧版模拟服务或被占用，会依次尝试 8001 和 8002。以窗口显示的地址为准，访问同一端口的 `/demo` 可查看示例项目和待办。按 Ctrl+C 停止本次启动的服务。可用 `--port` 指定端口。
 
-此模式使用进程内模拟记录、离线模板、LangGraph 内存检查点和测试发布器。API 内置后台任务处理，无需配置 PostgreSQL、模型密钥或单独启动 Worker。重启会清空模拟记录和临时产物，请提前下载需要的导出包。模拟数据仅供演示。
+此模式使用进程内模拟记录、可配置的文字模型、LangGraph 内存检查点和测试发布器。API 内置后台任务处理，无需配置 PostgreSQL、模型密钥或单独启动 Worker。重启会清空模拟记录和临时产物，请提前下载需要的导出包。模拟数据仅供演示。
+
+## 接入 DeepSeek 文字模型
+
+在 server/.env 中填写 LLM_API_KEY，保留 LLM_PROVIDER=auto。默认使用 deepseek-flash 和 https://api.deepseek.com，密钥为空时使用离线模板。正式模式和模拟模式均可使用。修改配置后需重新启动对应进程。启动脚本会复用已有模拟服务，若需要重新载入密钥，可以用 start-mock.bat --port 8003 启动新实例，保留旧实例的临时数据。
+
+通过 /health 查看实际文字模型。模拟模式启动时的示例选题使用本地模板，新建项目、换一批选题、写稿和改稿会调用模型。启用后会向模型发送创作要求、参考资料、候选题或改稿内容。小红书卡片规划和图片渲染继续在本地执行。线上接口需要可用的密钥和余额。
 
 ## 环境要求
 
@@ -77,7 +83,7 @@ uv run python scripts\live_acceptance.py
 | --- | --- |
 | `DATABASE_URL` | PostgreSQL 连接串 |
 | `STORAGE_PATH` | 图片、排版稿、导出文件目录（数据库存相对路径与校验值） |
-| `LLM_PROVIDER` | `local` 为离线确定性模型（验收默认）；`openai_compatible` 需配置 `LLM_API_KEY` |
+| `LLM_PROVIDER` | `auto` 按密钥是否填写选择模型，local 强制离线，openai_compatible 要求提供 LLM_API_KEY |
 | `PUBLISHER_PROVIDER` | `test` 为进程内测试平台（**绝不联网**，验收默认）；`official` 正式通道需要相应平台凭证及适配支持 |
 | `API_KEY` | 兼容共享服务账号，审计统一记录 service-account。个人操作请用 OPERATOR_KEYS |
 
