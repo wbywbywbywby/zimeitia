@@ -1,0 +1,260 @@
+import json
+import re
+from typing import Any, Protocol
+
+import httpx
+
+from app.config import Settings
+from app.core.prompts.editor import EDITOR_SYSTEM
+from app.core.prompts.topics import GENERATE_TOPICS
+from app.core.prompts.draft import WRITE_DRAFT
+from app.core.prompts.xiaohongshu import PLAN_XHS
+
+
+MEDICAL_WORDS = ("疾病", "诊断", "治疗", "用药", "疫苗", "驱虫", "症状", "健康")
+
+
+def compact_summary(text: str, limit: int = 108) -> str:
+    """Select complete clauses for cards instead of truncating a sentence."""
+
+    plain = re.sub(r"[#>*`\[\]]", "", text).strip()
+    clauses = [part.strip() for part in re.split(r"(?<=[。！？；\n])", plain) if part.strip()]
+    selected: list[str] = []
+    length = 0
+    for clause in clauses:
+        if len(clause) > limit:
+            subclauses = [p.strip() for p in re.split(r"(?<=[，、：])", clause) if p.strip()]
+        else:
+            subclauses = [clause]
+        for part in subclauses:
+            if len(part) > limit:
+                continue
+            if length + len(part) > limit:
+                return "".join(selected) or "查看已审全文，了解完整步骤、适用条件和注意事项。"
+            selected.append(part)
+            length += len(part)
+    return "".join(selected) or "查看已审全文，了解完整步骤、适用条件和注意事项。"
+
+
+class LLM(Protocol):
+    async def generate_topics(
+        self, brief: dict[str, Any], previous_titles: list[str], batch_no: int
+    ) -> list[dict[str, str]]:
+        """根据项目简介生成候选选题。"""
+        ...
+
+    async def write_draft(
+        self,
+        brief: dict[str, Any],
+        topic: dict[str, Any],
+        feedback: str | None = None,
+        parent: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """根据选题和资料生成稿件。"""
+        ...
+
+    async def plan_xhs(
+        self, brief: dict[str, Any], manuscript: dict[str, Any]
+    ) -> dict[str, Any]:
+        """规划小红书图文成品。"""
+        ...
+
+
+class LocalLLM:
+    """Deterministic, offline model for development and repeatable acceptance."""
+
+    async def generate_topics(
+        self, brief: dict[str, Any], previous_titles: list[str], batch_no: int
+    ) -> list[dict[str, str]]:
+        """生成一批候选选题。"""
+        species = brief.get("species", "猫")
+        column = brief.get("column", "科学养宠知识")
+        requirements = brief.get("requirements", "")
+        if "航空箱" in requirements or "出门" in requirements:
+            candidates = [
+                (f"第一次带{species}出门，航空箱里该放什么？", "从安全、气味和减负三个角度列清单", "场景具体，便于制作实用的收藏型内容"),
+                (f"{species}进入航空箱前，怎样循序渐近地适应？", "拆成熟悉气味、主动探索和短时练习", "步骤清晰，能减少强行装箱带来的应激"),
+                (f"带{species}出门时，哪些常见做法看似省心却有风险？", "纠正常见误区并解释替代方案", "反差角度有助于提升阅读与讨论"),
+            ]
+        elif column == "宠物健康科普":
+            candidates = [
+                (f"{species}出现不适时，哪些信息值得先记录？", "区分观察记录与疾病诊断", "既提供实用方法，也守住诊疗边界"),
+                (f"带{species}就诊前，如何整理一份清楚的病史？", "按时间线梳理症状、饮食和用药", "能帮助运营产出可靠的就医准备指南"),
+                (f"{species}健康科普里的适用条件为什么重要？", "解释物种、年龄和个体差异", "适合建立品牌的严谨科普形象"),
+            ]
+        else:
+            candidates = [
+                (f"{species}日常照护中，最值得建立的三个习惯", "围绕{column}拆解可执行的小步骤", "门槛低，适合新养宠人群收藏"),
+                (f"关于{species}的常见误区，哪些细节容易被忽略？", "用生活场景解释原因和替代做法", "兼顾阅读趣味与实用信息"),
+                (f"如何判断一件{species}用品是否适合自家情况？", "从物种、年龄和使用场景给出选择框架", "避免绝对化推荐，贴近真实决策"),
+            ]
+        result = []
+        for index, (title, angle, reason) in enumerate(candidates):
+            if title in previous_titles:
+                title = f"{title}｜新视角 {batch_no}"
+            result.append({"client_id": f"candidate-{index + 1}", "title": title, "angle": angle, "reason": reason})
+        return result
+
+    async def write_draft(
+        self,
+        brief: dict[str, Any],
+        topic: dict[str, Any],
+        feedback: str | None = None,
+        parent: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """根据选题和资料生成或修改稿件。"""
+        species = brief.get("species", "猫")
+        medical = brief.get("column") == "宠物健康科普" or any(
+            word in f"{topic['title']}{brief.get('requirements', '')}" for word in MEDICAL_WORDS
+        )
+        if parent:
+            body = parent["body"].rstrip()
+            addition = feedback or "补充适用条件、操作步骤与注意事项"
+            if "清单" in addition and "出门前的准备清单" not in body:
+                body += (
+                    "\n\n## 出门前的准备清单\n\n"
+                    f"先确认航空箱尺寸适合{species}转身和俯卧，再放入已经熟悉气味的软垫。"
+                    "固定好容易移动的用品，携带必要的身份信息和清洁用品。食物、水和药物是否需要携带，"
+                    "应结合出行时长、个体情况和兽医建议判断。出发前进行短时适应练习，不要临出门才强行装箱。"
+                )
+            else:
+                body += f"\n\n## 本次修订补充\n\n根据运营意见补充：{addition}。以下内容只提供一般性参考，实际执行仍需结合个体差异。"
+            claims = list(parent.get("claims", []))
+            claims.append({"id": f"claim-{len(claims) + 1}", "text": addition, "risk": "general", "source_ids": []})
+            return {"title": parent["title"], "body": body, "claims": claims}
+
+        body = (
+            f"# {topic['title']}\n\n"
+            f"## 先理解{species}的感受\n\n"
+            f"对{species}来说，陌生空间、晃动和气味变化都可能带来压力。准备的目标不是堆满用品，"
+            "而是提供稳定、安全且可以逐渐熟悉的环境。观察躲藏、呼吸变化和持续叫唤等表现，"
+            "这些现象只能说明需要关注，不能单凭一个表现判断具体原因。\n\n"
+            "## 让航空箱提前成为熟悉的空间\n\n"
+            "在出行前数日把箱门打开，放在相对安静的位置，让宠物按自己的节奏探索。"
+            "可以使用熟悉的软垫，并通过短时、可退出的练习建立经验。每次练习都应观察接受程度，"
+            "出现明显回避时暂停，而不是用强拉硬塞换取短暂配合。\n\n"
+            "## 途中观察与到达后的安排\n\n"
+            "途中保持箱体稳定，避免频繁开箱。到达后先提供安静空间，再逐步恢复饮食和活动。"
+            "如果异常表现持续、迅速加重，或伴随明显痛苦，应及时联系兽医，不要依赖网络内容自行诊断。"
+        )
+        claims = [
+            {"id": "claim-1", "text": "提前进行可退出的适应练习有助于建立熟悉经验", "risk": "general", "source_ids": []},
+            {"id": "claim-2", "text": "单一行为表现不能直接等同于某一种疾病", "risk": "general", "source_ids": []},
+        ]
+        if medical:
+            body += (
+                "\n\n## 健康提示与就医边界\n\n"
+                "不同物种、年龄和基础健康状况的处理方式并不相同。任何药物、疫苗或治疗安排都应由兽医结合检查结果决定。"
+                "本文仅用于宠物健康科普，不能替代专业兽医诊疗；如出现持续或加重的不适，请及时就医。"
+            )
+            claims.append(
+                {
+                    "id": "claim-3",
+                    "text": "任何药物、疫苗或治疗安排都应由兽医结合检查结果决定",
+                    "risk": "medical",
+                    "source_ids": [],
+                    "scope": species,
+                }
+            )
+        return {"title": topic["title"], "body": body, "claims": claims}
+
+    async def plan_xhs(
+        self, brief: dict[str, Any], manuscript: dict[str, Any]
+    ) -> dict[str, Any]:
+        """规划小红书图文成品的页面内容。"""
+        sections = re.split(r"\n(?=## )", manuscript["body"])
+        content_sections = [s for s in sections if s.startswith("## ")][:3]
+        cards = [
+            {
+                "page": 1,
+                "kind": "cover",
+                "title": manuscript["title"],
+                "text": f"{brief.get('species', '宠物')}照护实用指南｜已审内容摘要",
+                "source_excerpt": manuscript["body"].splitlines()[0],
+            }
+        ]
+        for page, section in enumerate(content_sections, start=2):
+            lines = section.splitlines()
+            title = lines[0].removeprefix("## ").strip()
+            paragraph = " ".join(line.strip() for line in lines[1:] if line.strip())
+            cards.append(
+                {
+                    "page": page,
+                    "kind": "summary",
+                    "title": title,
+                    "text": compact_summary(paragraph),
+                    "source_excerpt": paragraph,
+                }
+            )
+        if len(cards) < 3:
+            cards.append(
+                {
+                    "page": len(cards) + 1,
+                    "kind": "summary",
+                    "title": "阅读全文",
+                    "text": "摘要只保留核心步骤，完整适用条件与注意事项请查看公众号已审全文。",
+                    "source_excerpt": manuscript["body"][-500:],
+                }
+            )
+        if any(claim.get("risk") == "medical" for claim in manuscript.get("claims", [])):
+            cards[-1]["text"] += " 科普不能替代专业兽医诊疗，持续或加重的不适请及时就医。"
+        return {
+            "title": manuscript["title"][:20],
+            "caption": compact_summary(manuscript["body"], 220),
+            "tags": [f"#{brief.get('species', '宠物')}", "#科学养宠", "#宠物日常"],
+            "cards": cards,
+        }
+
+
+class OpenAICompatibleLLM:
+    def __init__(self, settings: Settings) -> None:
+        """执行“__init__”这一步业务逻辑。"""
+        if not settings.llm_api_key:
+            raise ValueError("LLM_API_KEY is required when LLM_PROVIDER=openai_compatible")
+        self.base_url = settings.llm_base_url.rstrip("/")
+        self.api_key = settings.llm_api_key
+        self.model = settings.llm_model
+        self.client = httpx.AsyncClient(timeout=90)
+
+    async def close(self) -> None:
+        """关闭连接池或外部客户端并释放资源。"""
+        await self.client.aclose()
+
+    async def _generate_json(self, task: str, payload: dict[str, Any]) -> Any:
+        """调用模型接口并解析返回的 JSON。"""
+        response = await self.client.post(
+            f"{self.base_url}/chat/completions",
+            headers={"Authorization": f"Bearer {self.api_key}"},
+            json={
+                "model": self.model,
+                "temperature": 0.4,
+                "response_format": {"type": "json_object"},
+                "messages": [
+                    {
+                        "role": "system",
+                        "content": EDITOR_SYSTEM,
+                    },
+                    {"role": "user", "content": json.dumps({"task": task, "input": payload}, ensure_ascii=False, default=str)},
+                ],
+            },
+        )
+        response.raise_for_status()
+        content = response.json()["choices"][0]["message"]["content"]
+        return json.loads(content)
+
+    async def generate_topics(self, brief: dict[str, Any], previous_titles: list[str], batch_no: int) -> list[dict[str, str]]:
+        """生成一批候选选题。"""
+        data = await self._generate_json(GENERATE_TOPICS, {"brief": brief, "previous_titles": previous_titles, "batch_no": batch_no})
+        return data["topics"]
+
+    async def write_draft(self, brief: dict[str, Any], topic: dict[str, Any], feedback: str | None = None, parent: dict[str, Any] | None = None) -> dict[str, Any]:
+        """根据选题和资料生成或修改稿件。"""
+        data = await self._generate_json(WRITE_DRAFT, {"brief": brief, "topic": topic, "feedback": feedback, "parent": parent})
+        return data
+
+    async def plan_xhs(self, brief: dict[str, Any], manuscript: dict[str, Any]) -> dict[str, Any]:
+        """规划小红书图文成品的页面内容。"""
+        return await self._generate_json(PLAN_XHS, {"brief": brief, "manuscript": manuscript})
+
+"""封装文本模型调用，并提供离线模式下可重复的结果。"""
+

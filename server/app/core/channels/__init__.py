@@ -1,0 +1,2 @@
+"""Channel-specific product assembly."""
+

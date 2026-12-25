@@ -1,0 +1,177 @@
+from typing import Any
+from urllib.parse import urlparse
+
+from psycopg.types.json import Jsonb
+
+from app.core.errors import DomainError, require
+from app.core.ids import iso_now, new_id
+from app.core.services.base import BaseService
+from app.core.services.manuscripts import ManuscriptService
+from app.core.services.reviews import ReviewService
+
+
+VERIFIED_TYPES = {"veterinary_guideline", "veterinary_institution", "peer_reviewed"}
+
+
+class EvidenceService(BaseService):
+    def __init__(self, db, manuscripts: ManuscriptService, reviews: ReviewService) -> None:
+        """执行“__init__”这一步业务逻辑。"""
+        super().__init__(db)
+        self.manuscripts = manuscripts
+        self.reviews = reviews
+
+    async def create_initial(self, project_id: str, brief: dict[str, Any]) -> str:
+        """为项目建立第一版资料集。"""
+        existing = await self.db.fetch_one("SELECT id FROM source_sets WHERE project_id = %s AND version_no = 1", (project_id,))
+        if existing:
+            return existing["id"]
+        source_set_id = new_id("sourceset")
+        async with self.db.transaction() as conn:
+            await conn.execute("INSERT INTO source_sets(id, project_id, version_no) VALUES (%s, %s, 1)", (source_set_id, project_id))
+            for reference in brief.get("references", []):
+                await self._insert_source(conn, source_set_id, reference, default_verified=False)
+        return source_set_id
+
+    async def _insert_source(self, conn, source_set_id: str, data: dict[str, Any], default_verified: bool) -> str:
+        """检查资料链接并把资料写入指定资料集。"""
+        source_id = new_id("source")
+        url = data.get("url")
+        if url:
+            parsed = urlparse(url)
+            require(parsed.scheme in {"http", "https"} and bool(parsed.netloc), "invalid_source_url", "资料链接必须是有效的 HTTP(S) 地址", status_code=422)
+        await conn.execute(
+            "INSERT INTO sources(id, source_set_id, title, url, source_type, published_at, excerpt, locator, applicable_species, verified, verification_note) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            (
+                source_id, source_set_id, data["title"], url, data.get("source_type", "other"), data.get("published_at"),
+                data.get("excerpt", ""), data.get("locator"), Jsonb(data.get("applicable_species", [])),
+                data.get("verified", default_verified), data.get("verification_note"),
+            ),
+        )
+        return source_id
+
+    async def verify(self, project_id: str, draft_id: str, source_set_id: str, brief: dict[str, Any]) -> dict[str, Any]:
+        """逐条核对诊疗主张的资料是否可信且适用。"""
+        manuscript = await self.manuscripts.get(draft_id)
+        require(manuscript["source_set_id"] == source_set_id, "source_version_mismatch", "稿件与资料版本不一致")
+        issues = []
+        evidence_ids: list[str] = []
+        for claim in manuscript["claims"]:
+            if claim.get("risk") != "medical":
+                continue
+            # 诊疗主张必须有经过核验、适用于当前物种且能定位原文的资料。
+            cursor = await self.db.fetch_all(
+                "SELECT ce.id AS evidence_id, ce.locator AS evidence_locator, ce.scope, s.* FROM claim_evidence ce "
+                "JOIN sources s ON s.id = ce.source_id WHERE ce.source_set_id = %s AND ce.claim_id = %s AND ce.draft_version_id = %s",
+                (source_set_id, claim["id"], draft_id),
+            )
+            if any((item.get("verification_note") or "").strip().startswith("冲突") for item in cursor):
+                issues.append({"code": "conflicting_evidence", "claim_id": claim["id"], "message": "有冲突资料，请退回修订并重新核查"})
+                continue
+            reliable = []
+            for evidence in cursor:
+                species = evidence["applicable_species"]
+                if (
+                    evidence["verified"]
+                    and evidence["source_type"] in VERIFIED_TYPES
+                    and evidence["published_at"]
+                    and evidence["excerpt"]
+                    and evidence["evidence_locator"]
+                    and evidence["scope"]
+                    and brief.get("species") in species
+                    and not (evidence.get("verification_note") or "").startswith("冲突")
+                ):
+                    reliable.append(evidence)
+                    evidence_ids.append(evidence["evidence_id"])
+            if not reliable:
+                issues.append({"code": "missing_verified_veterinary_evidence", "claim_id": claim["id"], "message": "诊疗主张缺少已核验且适用于当前物种的兽医依据"})
+        result = {
+            "id": new_id("check"),
+            "draft_version_id": draft_id,
+            "source_set_id": source_set_id,
+            "passed": not issues,
+            "issues": issues,
+            "evidence_record_ids": evidence_ids,
+            "checked_at": iso_now(),
+        }
+        async with self.db.transaction() as conn:
+            await conn.execute(
+                "UPDATE manuscript_versions SET check_result = %s, status = %s WHERE id = %s",
+                (Jsonb(result), "checked" if not issues else "blocked", draft_id),
+            )
+            allowed = ["approve", "revise"] if not issues else ["supplement", "revise"]
+            pending = await self.reviews.create_task(project_id, "draft_review", draft_id, allowed, {"draft_version_id": draft_id, "source_set_id": source_set_id, "check_result": result}, conn=conn)
+        return {"check_result": result, "pending_action": pending, "review_decision": None}
+
+    async def supplement(self, project_id: str, draft_id: str, old_source_set_id: str, additions: list[dict[str, Any]]) -> str:
+        """复制旧资料并加入补充资料，创建新的资料版本。"""
+        require(bool(additions), "sources_required", "补证至少需要一条资料", status_code=422)
+        manuscript = await self.manuscripts.get(draft_id)
+        claim_ids = {claim["id"] for claim in manuscript["claims"]}
+        new_set_id = new_id("sourceset")
+        async with self.db.transaction() as conn:
+            # 补资料时新建版本并复制旧资料，留下完整历史，旧版本也能追溯。
+            cursor = await conn.execute("SELECT version_no FROM source_sets WHERE id = %s AND project_id = %s FOR UPDATE", (old_source_set_id, project_id))
+            old = await cursor.fetchone()
+            require(old is not None, "source_set_not_found", "原资料集不存在", status_code=404)
+            number = await conn.execute("SELECT COALESCE(MAX(version_no), 0) + 1 AS n FROM source_sets WHERE project_id = %s", (project_id,))
+            version_no = (await number.fetchone())["n"]
+            await conn.execute("INSERT INTO source_sets(id, project_id, version_no, parent_id) VALUES (%s, %s, %s, %s)", (new_set_id, project_id, version_no, old_source_set_id))
+            old_sources = await conn.execute("SELECT * FROM sources WHERE source_set_id = %s", (old_source_set_id,))
+            source_id_map = {}
+            for source in await old_sources.fetchall():
+                copied_id = new_id("source")
+                source_id_map[source["id"]] = copied_id
+                await conn.execute(
+                    "INSERT INTO sources(id, source_set_id, title, url, source_type, published_at, excerpt, locator, applicable_species, verified, verification_note) "
+                    "SELECT %s, %s, title, url, source_type, published_at, excerpt, locator, applicable_species, verified, verification_note FROM sources WHERE id = %s",
+                    (copied_id, new_set_id, source["id"]),
+                )
+            old_links = await conn.execute("SELECT * FROM claim_evidence WHERE source_set_id = %s AND draft_version_id = %s", (old_source_set_id, draft_id))
+            for link in await old_links.fetchall():
+                await conn.execute(
+                    "INSERT INTO claim_evidence(id, project_id, source_set_id, claim_id, source_id, locator, scope, draft_version_id) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
+                    (new_id("evidence"), project_id, new_set_id, link["claim_id"], source_id_map[link["source_id"]], link["locator"], link["scope"], draft_id),
+                )
+            for addition in additions:
+                claim_id = addition.get("claim_id")
+                require(claim_id in claim_ids, "claim_not_found", "补证主张不属于当前稿件")
+                source_data = addition["source"]
+                source_id = await self._insert_source(conn, new_set_id, source_data, default_verified=False)
+                await conn.execute(
+                    "INSERT INTO claim_evidence(id, project_id, source_set_id, claim_id, source_id, locator, scope, draft_version_id) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
+                    (new_id("evidence"), project_id, new_set_id, claim_id, source_id, addition.get("locator") or source_data.get("locator") or "", addition.get("scope") or "", draft_id),
+                )
+            await conn.execute("UPDATE manuscript_versions SET source_set_id = %s, check_result = NULL, status = 'draft' WHERE id = %s", (new_set_id, draft_id))
+        return new_set_id
+
+    async def list_sources(self, source_set_id: str) -> dict[str, Any]:
+        """读取资料集、资料条目和主张关联。"""
+        source_set = await self.db.fetch_one("SELECT * FROM source_sets WHERE id = %s", (source_set_id,))
+        if not source_set:
+            raise DomainError("source_set_not_found", "资料集不存在", status_code=404)
+        sources = await self.db.fetch_all("SELECT * FROM sources WHERE source_set_id = %s ORDER BY created_at, id", (source_set_id,))
+        evidence = await self.db.fetch_all("SELECT * FROM claim_evidence WHERE source_set_id = %s", (source_set_id,))
+        return {**source_set, "sources": sources, "claim_evidence": evidence}
+
+    def validator(self, action: str, payload: dict[str, Any]):
+        """构造人工资料审核决定的检查函数。"""
+        async def validate(conn, task):
+            """确认审核针对当前稿件和资料版本。"""
+            draft_id = payload.get("draft_version_id")
+            require(draft_id == task["target_id"], "stale_draft_version", "稿件已更新，旧审核决定不能用于新版")
+            cursor = await conn.execute("SELECT source_set_id, check_result FROM manuscript_versions WHERE id = %s", (draft_id,))
+            manuscript = await cursor.fetchone()
+            require(manuscript is not None, "manuscript_not_found", "稿件不存在", status_code=404)
+            require(payload.get("source_set_id") == manuscript["source_set_id"], "stale_source_set", "资料集已更新，请重新核查")
+            if action == "approve":
+                check = manuscript["check_result"] or {}
+                require(check.get("passed") is True and check.get("draft_version_id") == draft_id and check.get("source_set_id") == manuscript["source_set_id"], "evidence_blocked", "当前稿件和资料未通过核查")
+            elif action == "revise":
+                require(bool((payload.get("feedback") or "").strip()), "feedback_required", "退回改稿必须填写修改意见", status_code=422)
+            elif action == "supplement":
+                require(bool(payload.get("sources")), "sources_required", "补证至少需要一条资料", status_code=422)
+            return payload
+        return validate
+"""管理资料版本，并检查诊疗主张是否有合格的兽医依据。"""
+

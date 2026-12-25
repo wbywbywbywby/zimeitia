@@ -1,0 +1,553 @@
+import asyncio
+import logging
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from langgraph.checkpoint.memory import InMemorySaver
+
+from app.config import Settings
+from app.core.channels.wechat.service import render_article
+from app.core.errors import require
+from app.core.graph import build_graph
+from app.core.ids import iso_now, new_id
+from app.core.runner import WorkflowRunner
+from app.core.services.evidence import VERIFIED_TYPES
+from app.core.services.manuscripts import normalize_claims
+from app.core.services.publishing import build_archive, validate_link
+from app.infrastructure.models import LocalLLM
+from app.infrastructure.models.llm import compact_summary
+from app.infrastructure.publishers.base import TestPublisher
+from app.infrastructure.rendering import CardRenderer
+from app.infrastructure.storage import FileStorage
+
+
+DEMO_BRIEF = {
+    "brand_config_version": "demo-v1",
+    "column": "科学养宠知识",
+    "species": "猫",
+    "audience": "第一次养猫的读者",
+    "requirements": "第一次带猫出门，航空箱里该放什么",
+}
+
+
+def lookup(records, key):
+    """按编号查找模拟数据。"""
+    require(key in records, "not_found", "模拟记录不存在，请检查编号或重新创建任务", status_code=404)
+    return records[key]
+
+
+class MockRunner(WorkflowRunner):
+    async def _failed(self, project_id, error):
+        # The in-process worker records the failure on the project and job.
+        """把失败状态写回项目和工作流记录。"""
+        pass
+
+
+class MockRuntime:
+    """单进程演示运行器，API 和工作流共用同一份临时记录。"""
+
+    def __init__(self):
+        """执行“__init__”这一步业务逻辑。"""
+        self.settings = Settings.model_construct(
+            operator_keys={}, api_key=None, publisher_provider="test", llm_provider="local"
+        )
+        self.temp = TemporaryDirectory(prefix="zimeitiai-mock-")
+        self.storage = FileStorage(Path(self.temp.name))
+        self.llm = LocalLLM()
+        self.publisher = TestPublisher()
+        self.renderer = CardRenderer(self.settings.font_path)
+        self.projects = {}
+        self.brands = {}
+        self.jobs = {}
+        self.batches = {}
+        self.drafts = {}
+        self.sources = {}
+        self.tasks = {}
+        self.decisions = {}
+        self.products = {}
+        self.releases = {}
+        self.publications = {}
+        self.assets = {}
+        self.services = MockServices(self)
+        self.runner = MockRunner(build_graph(self.services, InMemorySaver()), None)
+        self.queue = asyncio.Queue()
+        self.worker = asyncio.create_task(self.process_jobs())
+
+    async def close(self):
+        """关闭连接池或外部客户端并释放资源。"""
+        await self.queue.join()
+        self.worker.cancel()
+        await asyncio.gather(self.worker, return_exceptions=True)
+        self.temp.cleanup()
+
+    def enqueue(self, project_id, action, payload=None):
+        """把任务放入模拟任务队列。"""
+        job_id = new_id("job")
+        self.jobs[job_id] = dict(id=job_id, project_id=project_id, job_type="workflow",
+                                 status="queued", attempts=0, payload={"action": action})
+        self.queue.put_nowait((job_id, payload))
+        return job_id
+
+    async def process_jobs(self):
+        """处理模拟队列里的后台任务。"""
+        while True:
+            job_id, payload = await self.queue.get()
+            job = self.jobs[job_id]
+            project = self.projects[job["project_id"]]
+            args = (project["id"], project["thread_id"])
+            job.update(status="running", attempts=1)
+            try:
+                action = job["payload"]["action"]
+                if action == "start":
+                    await self.runner.start(*args, project["brief"])
+                elif action == "restart_preview":
+                    await self.runner.restart_preview(*args, payload)
+                else:
+                    await self.runner.resume(*args, payload)
+                job.update(status="succeeded")
+            except Exception as exc:
+                logging.exception("模拟任务执行失败")
+                job.update(status="failed", last_error=str(exc))
+                project.update(status="failed", workflow_status="failed", last_error=str(exc))
+            finally:
+                self.queue.task_done()
+
+
+class MockServices:
+    def __init__(self, runtime):
+        """执行“__init__”这一步业务逻辑。"""
+        self.settings = runtime.settings
+        self.projects = MockProjects(runtime)
+        self.reviews = MockReviews(runtime)
+        self.topics = MockTopics(runtime)
+        self.manuscripts = MockManuscripts(runtime)
+        self.evidence = MockEvidence(runtime)
+        self.xhs = MockChannel(runtime, "xhs")
+        self.wechat = MockChannel(runtime, "wechat")
+        self.publishing = MockPublishing(runtime)
+
+
+class MockService:
+    def __init__(self, runtime):
+        """执行“__init__”这一步业务逻辑。"""
+        self.data = runtime
+
+    def project(self, project_id):
+        """读取模拟项目。"""
+        return lookup(self.data.projects, project_id)
+
+    def records(self, table, project_id):
+        """返回模拟存储中的记录集合。"""
+        self.project(project_id)
+        return [row for row in table.values() if row["project_id"] == project_id]
+
+
+class MockProjects(MockService):
+    async def create(self, brief, brand_name, brand_id=None):
+        """创建一条新的业务记录。"""
+        if brand_id:
+            brand_name = lookup(self.data.brands, brand_id)
+        else:
+            brand_id = new_id("brand")
+            self.data.brands[brand_id] = brand_name
+        project_id, thread_id = new_id("proj"), new_id("thread")
+        self.data.projects[project_id] = dict(
+            id=project_id, brand_id=brand_id, brand_name=brand_name, thread_id=thread_id,
+            brief=brief, status="queued", current_stage="created", workflow_status="queued",
+            pending_action=None, allowed_actions=[], latest_manuscript=None, latest_release=None,
+            created_at=iso_now(), last_error=None,
+        )
+        job_id = self.data.enqueue(project_id, "start")
+        return dict(brand_id=brand_id, project_id=project_id, thread_id=thread_id, job_id=job_id, status="queued")
+
+    async def get(self, project_id):
+        """读取一条业务记录。"""
+        return self.project(project_id)
+
+    async def get_brand_id(self, project_id):
+        """执行“get_brand_id”这一步业务逻辑。"""
+        return self.project(project_id)["brand_id"]
+
+    async def get_job(self, job_id):
+        """执行“get_job”这一步业务逻辑。"""
+        return self.data.jobs.get(job_id)
+
+    async def mark_stage(self, project_id, stage):
+        """更新记录当前进行到的步骤。"""
+        self.project(project_id).update(current_stage=stage, status="running", workflow_status="running")
+
+    async def list_accounts(self, project_id, channel=None):
+        """列出可用的平台账号。"""
+        brand = await self.get_brand_id(project_id)
+        return [dict(id=f"{brand}_{key}", name=name, channel=key, brand_id=brand, provider="test", authorized=True)
+                for key, name in [("xhs", "小红书测试账号"), ("wechat", "微信公众号测试账号")]
+                if channel is None or channel == key]
+
+    async def list_products(self, project_id):
+        """列出已生成的渠道成品。"""
+        return self.records(self.data.products, project_id)
+
+
+class MockReviews(MockService):
+    async def create_task(self, project_id, task_type, target_id, allowed_actions, payload=None):
+        """创建一条人工待办。"""
+        task_id = new_id("todo")
+        task = dict(id=task_id, task_id=task_id, type=task_type, target_id=target_id,
+                    allowed_actions=allowed_actions, status="pending", payload=payload or {}, created_at=iso_now())
+        self.data.tasks[task_id] = task
+        self.project(project_id).update(pending_action=task, allowed_actions=allowed_actions,
+                                        status="awaiting_decision", workflow_status="waiting", current_stage=task_type)
+        return task
+
+    async def submit(self, project_id, task_id, action, payload, operator_id, validator):
+        """向平台提交内容并返回平台回执。"""
+        project = self.project(project_id)
+        old = self.data.decisions.get(task_id)
+        if old:
+            require(old["project_id"] == project_id and old["payload"] == payload, "stale_review_task", "待办已处理")
+            return dict(decision_id=old["id"], job_id=old["job_id"], duplicate=True, status="already_accepted")
+        task = project["pending_action"]
+        require(task and task["id"] == task_id, "stale_review_task", "请刷新当前待办")
+        require(action in task["allowed_actions"], "action_not_allowed", "当前操作不可用")
+        await validator(None, task)
+        decision_id = new_id("decision")
+        decision = {**payload, "review_task_id": task_id, "decision_id": decision_id,
+                    "operator_id": operator_id, "target_id": task["target_id"]}
+        job_id = self.data.enqueue(project_id, "resume", decision)
+        self.data.decisions[task_id] = dict(id=decision_id, project_id=project_id, review_task_id=task_id,
+                                            target_id=task["target_id"], type=task["type"], operator_id=operator_id,
+                                            payload=payload, action=action, job_id=job_id, created_at=iso_now())
+        task["status"] = "accepted"
+        project.update(pending_action=None, allowed_actions=[], status="queued", workflow_status="queued")
+        return dict(decision_id=decision_id, job_id=job_id, duplicate=False, status="queued")
+
+    async def history(self, project_id):
+        """读取人工操作历史。"""
+        return self.records(self.data.decisions, project_id)
+
+
+class MockTopics(MockService):
+    async def propose(self, project_id, brief):
+        """生成并保存候选选题。"""
+        batches = await self.list_batches(project_id)
+        brand = self.project(project_id)["brand_id"]
+        titles = [topic["title"] for batch in self.data.batches.values()
+                  if self.project(batch["project_id"])["brand_id"] == brand for topic in batch["topics"]]
+        number = len(batches) + 1
+        candidates = await self.data.llm.generate_topics(brief, titles, number)
+        batch_id = new_id("batch")
+        batch = dict(id=batch_id, batch_id=batch_id, project_id=project_id, batch_no=number,
+                     topics=[dict(item, id=new_id("topic"), batch_id=batch_id) for item in candidates])
+        self.data.batches[batch_id] = batch
+        pending = await self.data.services.reviews.create_task(
+            project_id, "topic_selection", batch_id, ["select", "regenerate"], {"batch_id": batch_id})
+        return dict(topic_batch=batch, selected_topic_id=None, pending_action=pending)
+
+    async def list_batches(self, project_id):
+        """列出选题批次。"""
+        return self.records(self.data.batches, project_id)
+
+    async def get_topic(self, topic_id, batch_id):
+        """读取选题详情。"""
+        for topic in lookup(self.data.batches, batch_id)["topics"]:
+            if topic["id"] == topic_id:
+                return topic
+        require(False, "topic_not_in_batch", "请从当前批次选择题目")
+
+    def validator(self, action, payload):
+        """构造当前业务流程使用的数据检查函数。"""
+        async def validate(_, task):
+            """检查请求数据与当前业务状态是否匹配。"""
+            require(task["type"] == "topic_selection" and payload["batch_id"] == task["target_id"],
+                    "stale_topic_batch", "批次已变化")
+            if action == "select":
+                await self.get_topic(payload["topic_id"], payload["batch_id"])
+        return validate
+
+
+class MockManuscripts(MockService):
+    async def write(self, project_id, brief, topic, source_set_id, parent_id=None, feedback=None):
+        """保存一个新的稿件版本。"""
+        parent = lookup(self.data.drafts, parent_id) if parent_id else None
+        content = await self.data.llm.write_draft(brief, topic, feedback, parent)
+        content["claims"] = normalize_claims(content["body"], content["claims"])
+        draft = dict(**content, id=new_id("draft"), project_id=project_id,
+                     version_no=len(await self.list_versions(project_id)) + 1, parent_id=parent_id,
+                     source_set_id=source_set_id, status="draft", check_result=None, created_at=iso_now())
+        self.data.drafts[draft["id"]] = draft
+        self.project(project_id)["latest_manuscript"] = draft
+        return draft
+
+    async def list_versions(self, project_id):
+        """列出稿件版本。"""
+        return self.records(self.data.drafts, project_id)
+
+    async def approve(self, project_id, draft_id, source_set_id, check_result, decision):
+        """记录审核通过的版本。"""
+        draft = lookup(self.data.drafts, draft_id)
+        require(draft["check_result"] == check_result and check_result["passed"], "evidence_blocked", "核查未通过")
+        draft["status"] = "approved"
+
+
+class MockEvidence(MockService):
+    async def create_initial(self, project_id, brief):
+        """创建第一版资料集。"""
+        key = new_id("sourceset")
+        self.data.sources[key] = dict(id=key, project_id=project_id, version_no=1,
+                                      sources=[dict(s, id=new_id("source")) for s in brief.get("references", [])],
+                                      claim_evidence=[])
+        return key
+
+    async def list_sources(self, source_set_id):
+        """列出资料集及资料关联。"""
+        return lookup(self.data.sources, source_set_id)
+
+    async def supplement(self, project_id, draft_id, old_id, additions):
+        """复制旧资料并加入补充资料。"""
+        old = lookup(self.data.sources, old_id)
+        key = new_id("sourceset")
+        sources = list(old["sources"])
+        links = list(old["claim_evidence"])
+        for item in additions:
+            source = dict(item["source"], id=new_id("source"))
+            sources.append(source)
+            links.append(dict(id=new_id("evidence"), draft_version_id=draft_id, source_id=source["id"],
+                              claim_id=item["claim_id"], locator=item["locator"], scope=item["scope"]))
+        self.data.sources[key] = dict(id=key, project_id=project_id, version_no=old["version_no"] + 1,
+                                      sources=sources, claim_evidence=links)
+        self.data.drafts[draft_id]["source_set_id"] = key
+        return key
+
+    async def verify(self, project_id, draft_id, source_set_id, brief):
+        """检查稿件主张是否有合格资料支持。"""
+        draft = self.data.drafts[draft_id]
+        refs = self.data.sources[source_set_id]
+        sources = {s["id"]: s for s in refs["sources"]}
+        issues, evidence_ids = [], []
+        for claim in draft["claims"]:
+            if claim["risk"] != "medical":
+                continue
+            links = [item for item in refs["claim_evidence"]
+                     if item["draft_version_id"] == draft_id and item["claim_id"] == claim["id"]]
+            if any((sources[item["source_id"]].get("verification_note") or "").strip().startswith("冲突") for item in links):
+                issues.append(dict(code="conflicting_evidence", claim_id=claim["id"], message="资料冲突"))
+                continue
+            verified = []
+            for link in links:
+                source = sources[link["source_id"]]
+                if (source["verified"] and source["source_type"] in VERIFIED_TYPES and source["published_at"]
+                        and source["excerpt"] and brief["species"] in source["applicable_species"]):
+                    verified.append(link["id"])
+            if not verified:
+                issues.append(dict(code="missing_verified_veterinary_evidence", claim_id=claim["id"], message="请补充兽医依据"))
+            evidence_ids.extend(verified)
+        check = dict(id=new_id("check"), draft_version_id=draft_id, source_set_id=source_set_id,
+                     passed=not issues, issues=issues, evidence_record_ids=evidence_ids, checked_at=iso_now())
+        draft.update(check_result=check, status="blocked" if issues else "checked")
+        actions = ["supplement", "revise"] if issues else ["approve", "revise"]
+        pending = await self.data.services.reviews.create_task(
+            project_id, "draft_review", draft_id, actions,
+            dict(draft_version_id=draft_id, source_set_id=source_set_id, check_result=check))
+        return dict(check_result=check, pending_action=pending, review_decision=None)
+
+    def validator(self, action, payload):
+        """构造当前业务流程使用的数据检查函数。"""
+        async def validate(_, task):
+            """检查请求数据与当前业务状态是否匹配。"""
+            require(task["type"] == "draft_review" and task["target_id"] == payload["draft_version_id"],
+                    "stale_draft_version", "稿件已变化")
+            draft = self.data.drafts[task["target_id"]]
+            require(draft["source_set_id"] == payload["source_set_id"], "stale_source_set", "资料已变化")
+            if action == "revise":
+                require(bool((payload["feedback"] or "").strip()), "feedback_required", "请填写修改意见", status_code=422)
+            if action == "supplement":
+                ids = {c["id"] for c in draft["claims"]}
+                require(payload["sources"] and all(s["claim_id"] in ids for s in payload["sources"]),
+                        "sources_required", "请填写当前稿件的主张编号和资料", status_code=422)
+        return validate
+
+class MockChannel(MockService):
+    def __init__(self, runtime, channel):
+        """执行“__init__”这一步业务逻辑。"""
+        super().__init__(runtime)
+        self.channel = channel
+
+    def asset(self, product, kind, name, content, **extra):
+        """读取模拟文件资产。"""
+        path = f"{product['id']}/{name}"
+        checksum = self.data.storage.write_bytes(path, content)
+        asset = dict(id=new_id("asset"), project_id=product["project_id"], source_version_id=product["source_version_id"],
+                     product_id=product["id"], channel=self.channel, kind=kind, relative_path=path, sha256=checksum,
+                     mime_type={"png": "image/png", "md": "text/markdown", "html": "text/html"}[name.split(".")[-1]],
+                     **extra)
+        self.data.assets[asset["id"]] = asset
+        return asset
+
+    async def build(self, project_id, brand_id, brief, approved_version_id, check_result, previous=None):
+        """生成渠道成品。"""
+        draft = self.data.drafts[approved_version_id]
+        product_id = new_id("xhspkg" if self.channel == "xhs" else "wechatdoc")
+        product = dict(id=product_id, project_id=project_id, source_version_id=approved_version_id,
+                       channel=self.channel, version_no=1, status="ready", error=None)
+        if self.channel == "xhs":
+            plan = await self.data.llm.plan_xhs(brief, draft)
+            images = []
+            for card in plan["cards"]:
+                png, metadata = self.data.renderer.render(card, self.data.brands[brand_id])
+                page = card["page"]
+                images.append(self.asset(product, "xhs_image", f"page-{page:02d}.png", png,
+                                         page_no=page, metadata=metadata))
+            content = dict(**plan, plan=plan, package_version_id=product_id, images=images,
+                           image_ids=[image["id"] for image in images], failed_pages=[])
+        else:
+            summary = compact_summary(draft["body"], 120)
+            body = draft["body"]
+            if check_result["evidence_record_ids"]:
+                refs = self.data.sources[draft["source_set_id"]]
+                sources = {s["id"]: s for s in refs["sources"]}
+                body += "\n\n## 资料依据\n\n"
+                for link in refs["claim_evidence"]:
+                    if link["id"] in check_result["evidence_record_ids"]:
+                        body += f"- {sources[link['source_id']]['title']}（{link['locator']}），适用范围：{link['scope']}\n"
+                summary = f"适用物种：{brief['species']}。{summary} 科普不能替代专业兽医诊疗，请及时就医。"
+            _, document = render_article(draft["title"], summary, body)
+            html = self.asset(product, "wechat_html", "article.html", document.encode())
+            md = self.asset(product, "wechat_markdown", "article.md", body.encode())
+            content = dict(title=draft["title"], summary=summary, document_version_id=product_id,
+                           html_asset_id=html["id"], markdown_asset_id=md["id"], assets=[html, md])
+        self.data.products[product_id] = dict(**product, content=content)
+        return dict(**product, **content, product_id=product_id)
+
+
+class MockPublishing(MockService):
+    @property
+    def storage(self):
+        """返回模拟文件存储。"""
+        return self.data.storage
+
+    async def prepare_release(self, project_id, source_version_id, xhs_result, wechat_result):
+        """创建发布预览组合。"""
+        release = dict(id=new_id("release"), project_id=project_id, source_version_id=source_version_id,
+                       xhs_product_id=xhs_result["product_id"], wechat_product_id=wechat_result["product_id"])
+        self.data.releases[release["id"]] = release
+        self.project(project_id)["latest_release"] = release
+        pending = await self.data.services.reviews.create_task(
+            project_id, "release_preview", release["id"], ["manual", "auto"],
+            dict(release_id=release["id"], xhs_product_id=release["xhs_product_id"],
+                 wechat_product_id=release["wechat_product_id"]))
+        return release, pending
+
+    async def preview(self, release_id):
+        """执行“preview”这一步业务逻辑。"""
+        release = lookup(self.data.releases, release_id)
+        xhs = self.data.products[release["xhs_product_id"]]
+        wechat = self.data.products[release["wechat_product_id"]]
+        html = self.data.assets[wechat["content"]["html_asset_id"]]
+        return dict(**release, xhs=dict(**xhs["content"], product_id=xhs["id"], source_version_id=xhs["source_version_id"]),
+                    wechat=dict(**wechat["content"], product_id=wechat["id"], source_version_id=wechat["source_version_id"],
+                                article_html=self.storage.read_bytes(html["relative_path"]).decode()))
+
+    def validator(self, action, payload):
+        """构造当前业务流程使用的数据检查函数。"""
+        async def validate(_, task):
+            """检查请求数据与当前业务状态是否匹配。"""
+            require(task["type"] == "release_preview" and payload["release_id"] == task["target_id"],
+                    "stale_release", "请重新预览")
+            release = self.data.releases[task["target_id"]]
+            expected = [release["xhs_product_id"], release["wechat_product_id"]]
+            require(payload["previewed"] and sorted(payload["previewed_product_ids"]) == sorted(expected),
+                    "complete_preview_required", "请先预览两份成品")
+            channels = payload["channels"]
+            require(channels and len(channels) == len(set(channels)), "invalid_channels", "请选择渠道")
+            if action == "auto":
+                accounts = await self.data.services.projects.list_accounts(release["project_id"])
+                expected_accounts = {a["channel"]: a["id"] for a in accounts if a["channel"] in channels}
+                require(payload["confirm"] and expected_accounts == payload["account_ids"],
+                        "account_confirmation_required", "请确认测试账号")
+        return validate
+
+    async def create_plan(self, project_id, release_id, decision):
+        """创建发布计划和确认记录。"""
+        plan = dict(id=new_id("plan"), mode=decision["action"], channels=decision["channels"],
+                    account_ids=decision["account_ids"])
+        return plan, decision if plan["mode"] == "auto" else None
+
+    async def register(self, project_id, release_id, plan, confirmation):
+        """登记发布记录并创建后台任务。"""
+        ids = {}
+        preview = await self.preview(release_id)
+        for channel in plan["channels"]:
+            key = new_id("publication")
+            ids[channel] = key
+            record = dict(id=key, project_id=project_id, release_id=release_id, plan_id=plan["id"],
+                          source_version_id=preview["source_version_id"], channel=channel, mode=plan["mode"],
+                          status="pending_export", target_account_id=plan["account_ids"].get(channel),
+                          manual_url=None, platform_task_id=None, receipt=None, error=None, export_asset_id=None)
+            self.data.publications[key] = record
+            if confirmation:
+                record.update(await self.data.publisher.submit(channel, record, preview[channel]))
+                record.update(await self.data.publisher.receipt(channel, record))
+        self.project(project_id).update(status="published" if confirmation else "awaiting_export",
+                                        workflow_status="completed", current_stage="publications_registered")
+        return ids
+
+    async def get_publication(self, publication_id):
+        """读取一条发布记录。"""
+        return lookup(self.data.publications, publication_id)
+
+    async def list_publications(self, project_id):
+        """列出项目的全部发布记录。"""
+        return self.records(self.data.publications, project_id)
+
+    async def get_asset(self, asset_id):
+        """读取一条文件记录。"""
+        return lookup(self.data.assets, asset_id)
+
+    async def export(self, publication_id, operator_id):
+        """生成发布素材包。"""
+        record = await self.get_publication(publication_id)
+        require(record["status"] in {"pending_export", "awaiting_backfill"}, "export_not_allowed", "当前状态不可导出")
+        duplicate = bool(record["export_asset_id"])
+        if not duplicate:
+            preview = await self.preview(record["release_id"])
+            path = f"{publication_id}-{record['channel']}.zip"
+            checksum = self.storage.write_bytes(path, build_archive(preview, record, self.storage))
+            asset = dict(id=new_id("asset"), project_id=record["project_id"], kind="export",
+                         relative_path=path, sha256=checksum, mime_type="application/zip")
+            self.data.assets[asset["id"]] = asset
+            record.update(status="awaiting_backfill", export_asset_id=asset["id"],
+                          exported_by=operator_id, exported_at=iso_now())
+        return dict(publication_id=publication_id, asset=self.data.assets[record["export_asset_id"]],
+                    duplicate=duplicate, status=record["status"])
+
+    async def backfill(self, publication_id, url, operator_id):
+        """保存手动发布后的链接。"""
+        record = await self.get_publication(publication_id)
+        require(record["mode"] == "manual" and record["status"] in {"awaiting_backfill", "succeeded"},
+                "backfill_not_allowed", "请先导出")
+        validate_link(record, url)
+        if record["status"] != "succeeded":
+            record.update(status="succeeded", manual_url=url, backfilled_by=operator_id,
+                          backfilled_at=iso_now(), receipt={"method": "manual_backfill", "verified_by": operator_id})
+        return record
+
+    async def refresh_receipt(self, publication_id):
+        """刷新平台发布回执。"""
+        return await self.get_publication(publication_id)
+
+    async def retry_publication(self, publication_id):
+        """重新排队明确失败的发布任务。"""
+        await self.get_publication(publication_id)
+        require(False, "publication_retry_not_allowed", "当前模拟任务没有待重试的发布")
+
+    async def request_replan(self, project_id, release_id, reason, operator_id):
+        """让旧发布计划失效并重新预览。"""
+        project = self.project(project_id)
+        require(project["latest_release"] and project["latest_release"]["id"] == release_id
+                and project["workflow_status"] == "completed", "stale_release", "请先完成当前预览")
+        project.update(status="queued", workflow_status="queued")
+        return dict(job_id=self.data.enqueue(project_id, "restart_preview", release_id),
+                    release_id=release_id, status="queued")
+"""提供无需外部服务的演示模式，包括模拟数据和本地任务处理。"""
+
+
