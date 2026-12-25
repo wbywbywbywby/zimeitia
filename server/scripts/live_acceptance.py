@@ -122,7 +122,7 @@ async def main() -> int:
 
         preview = (await client.get(f"/api/v1/releases/{release_id}/preview")).json()
         assert preview["xhs"]["source_version_id"] == preview["wechat"]["source_version_id"] == second_draft["id"]
-        assert 3 <= len(preview["xhs"]["images"]) <= 5
+        assert 5 <= len(preview["xhs"]["images"]) <= 6
         assert "出门前的准备清单" in preview["wechat"]["article_html"]
         print(f"[7] preview ok: {len(preview['xhs']['images'])} cards + wechat article")
 
@@ -142,7 +142,7 @@ async def main() -> int:
             archive = zipfile.ZipFile(io.BytesIO(archive_response.content))
             if publication["channel"] == "xhs":
                 pngs = [name for name in archive.namelist() if name.endswith(".png")]
-                assert len(pngs) == 4, pngs
+                assert len(pngs) == len(preview["xhs"]["images"]), pngs
                 image = Image.open(io.BytesIO(archive.read(pngs[0])))
                 image.verify()
                 assert image.size == (1080, 1440)

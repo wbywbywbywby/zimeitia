@@ -50,6 +50,8 @@ class ProjectService(BaseService):
             "version": brief["brand_config_version"],
             "tone": brief.get("tone", "温和、清楚、不制造焦虑"),
         }
+        if brief.get("pet_appearance"):
+            brand_config["pet_appearances"] = {brief["species"]: brief["pet_appearance"]}
         async with self.db.transaction() as conn:
             # 项目、工作流检查点和第一条后台任务放进同一个事务，避免只创建一半。
             if not new_brand:

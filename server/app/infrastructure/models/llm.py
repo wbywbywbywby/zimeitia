@@ -12,14 +12,12 @@ from typing import Any, Protocol
 import httpx
 
 from app.config import Settings
+from app.core.clinical import strip_generic_advice
 from app.core.errors import DomainError
 from app.core.prompts.editor import EDITOR_SYSTEM
 from app.core.prompts.topics import GENERATE_TOPICS
 from app.core.prompts.draft import WRITE_DRAFT
 from app.core.prompts.xiaohongshu import PLAN_XHS
-
-
-MEDICAL_WORDS = ("疾病", "诊断", "治疗", "用药", "疫苗", "驱虫", "症状", "健康")
 
 
 def compact_summary(text: str, limit: int = 108) -> str:
@@ -142,9 +140,6 @@ class LocalLLM:
             标题、正文和主张列表。
         """
         species = brief.get("species", "猫")
-        medical = brief.get("column") == "宠物健康科普" or any(
-            word in f"{topic['title']}{brief.get('requirements', '')}" for word in MEDICAL_WORDS
-        )
         if parent:
             body = parent["body"].rstrip()
             addition = feedback or "补充适用条件、操作步骤与注意事项"
@@ -152,8 +147,8 @@ class LocalLLM:
                 body += (
                     "\n\n## 出门前的准备清单\n\n"
                     f"先确认航空箱尺寸适合{species}转身和俯卧，再放入已经熟悉气味的软垫。"
-                    "固定好容易移动的用品，携带必要的身份信息和清洁用品。食物、水和药物是否需要携带，"
-                    "应结合出行时长、个体情况和兽医建议判断。出发前进行短时适应练习，不要临出门才强行装箱。"
+                    "固定好容易移动的用品，携带必要的身份信息和清洁用品。按出行时长准备饮水和食物。"
+                    "出发前进行短时适应练习，不要临出门才强行装箱。"
                 )
             else:
                 body += f"\n\n## 本次修订补充\n\n根据运营意见补充：{addition}。以下内容只提供一般性参考，实际执行仍需结合个体差异。"
@@ -165,30 +160,32 @@ class LocalLLM:
             f"# {topic['title']}\n\n"
             f"## 先理解{species}的感受\n\n"
             f"对{species}来说，陌生空间、晃动和气味变化都可能带来压力。准备的目标不是堆满用品，"
-            "而是提供稳定、安全且可以逐渐熟悉的环境。观察躲藏、呼吸变化和持续叫唤等表现，"
-            "这些现象只能说明需要关注，不能单凭一个表现判断具体原因。\n\n"
+            "而是提供稳定、安全且可以逐渐熟悉的环境。观察它是否愿意主动靠近航空箱，"
+            "给它留出自己探索和离开的空间。\n\n"
             "## 让航空箱提前成为熟悉的空间\n\n"
             "在出行前数日把箱门打开，放在相对安静的位置，让宠物按自己的节奏探索。"
             "可以使用熟悉的软垫，并通过短时、可退出的练习建立经验。每次练习都应观察接受程度，"
             "出现明显回避时暂停，而不是用强拉硬塞换取短暂配合。\n\n"
             "## 途中观察与到达后的安排\n\n"
             "途中保持箱体稳定，避免频繁开箱。到达后先提供安静空间，再逐步恢复饮食和活动。"
-            "如果异常表现持续、迅速加重，或伴随明显痛苦，应及时联系兽医，不要依赖网络内容自行诊断。"
+            "把熟悉的软垫放在休息区，让它自己决定什么时候出来探索。"
         )
         claims = [
-            {"id": "claim-1", "text": "提前进行可退出的适应练习有助于建立熟悉经验", "risk": "general", "source_ids": []},
-            {"id": "claim-2", "text": "单一行为表现不能直接等同于某一种疾病", "risk": "general", "source_ids": []},
+            {"id": "claim-1", "text": "可以使用熟悉的软垫，并通过短时、可退出的练习建立经验。", "risk": "general", "source_ids": []},
+            {"id": "claim-2", "text": "途中保持箱体稳定，避免频繁开箱。", "risk": "general", "source_ids": []},
         ]
-        if medical:
+        # 本地模板只在实际讨论免疫方案时加入接种建议。
+        subject = f"{topic['title']}\n{brief.get('requirements', '')}"
+        if re.search(r"(?:疫苗|接种)(?:种类|方案|间隔|时间|频率)|(?:打|接种)疫苗", subject):
+            advice = "疫苗种类和接种间隔应由兽医根据个体暴露风险和健康状况评估后决定"
             body += (
-                "\n\n## 健康提示与就医边界\n\n"
-                "不同物种、年龄和基础健康状况的处理方式并不相同。任何药物、疫苗或治疗安排都应由兽医结合检查结果决定。"
+                f"\n\n## 免疫方案与就医边界\n\n{advice}。"
                 "本文仅用于宠物健康科普，不能替代专业兽医诊疗；如出现持续或加重的不适，请及时就医。"
             )
             claims.append(
                 {
                     "id": "claim-3",
-                    "text": "任何药物、疫苗或治疗安排都应由兽医结合检查结果决定",
+                    "text": advice,
                     "risk": "medical",
                     "source_ids": [],
                     "scope": species,
@@ -209,48 +206,10 @@ class LocalLLM:
         Returns:
             标题、短文、标签及按页排列的卡片。
         """
-        sections = re.split(r"\n(?=## )", manuscript["body"])
-        content_sections = [s for s in sections if s.startswith("## ")][:3]
-        cards = [
-            {
-                "page": 1,
-                "kind": "cover",
-                "title": manuscript["title"],
-                "text": f"{brief.get('species', '宠物')}照护实用指南｜已审内容摘要",
-                "source_excerpt": manuscript["body"].splitlines()[0],
-            }
-        ]
-        for page, section in enumerate(content_sections, start=2):
-            lines = section.splitlines()
-            title = lines[0].removeprefix("## ").strip()
-            paragraph = " ".join(line.strip() for line in lines[1:] if line.strip())
-            cards.append(
-                {
-                    "page": page,
-                    "kind": "summary",
-                    "title": title,
-                    "text": compact_summary(paragraph),
-                    "source_excerpt": paragraph,
-                }
-            )
-        if len(cards) < 3:
-            cards.append(
-                {
-                    "page": len(cards) + 1,
-                    "kind": "summary",
-                    "title": "阅读全文",
-                    "text": "摘要只保留核心步骤，完整适用条件与注意事项请查看公众号已审全文。",
-                    "source_excerpt": manuscript["body"][-500:],
-                }
-            )
-        if any(claim.get("risk") == "medical" for claim in manuscript.get("claims", [])):
-            cards[-1]["text"] += " 科普不能替代专业兽医诊疗，持续或加重的不适请及时就医。"
-        return {
-            "title": manuscript["title"][:20],
-            "caption": compact_summary(manuscript["body"], 220),
-            "tags": [f"#{brief.get('species', '宠物')}", "#科学养宠", "#宠物日常"],
-            "cards": cards,
-        }
+        # 渠道服务依赖文本模型接口，延迟导入避免模块初始化时的循环依赖。
+        from app.core.channels.xiaohongshu.planning import local_plan
+
+        return local_plan(brief, manuscript)
 
 
 def _has_text(item: Any, *fields: str) -> bool:
@@ -391,9 +350,23 @@ class OpenAICompatibleLLM:
             包含卡片、文案和标签的模型响应。
         """
         if self.deepseek:
-            # 这次只接入选题、写稿和改稿。图片卡片沿用离线规划。
+            # 按已审正文规划每页文字，配图由卡片渲染器单独生成。
             return await LocalLLM().plan_xhs(brief, manuscript)
-        return await self._generate_json(PLAN_XHS, {"brief": brief, "manuscript": manuscript})
+        plan = await self._generate_json(PLAN_XHS, {"brief": brief, "manuscript": manuscript})
+        if not isinstance(plan.get("cards"), list) or not all(isinstance(card, dict) for card in plan["cards"]):
+            raise DomainError("llm_invalid_xhs_plan", "文字模型返回的卡片结构不完整", status_code=502)
+        # 缺少画面描述等单页错误交给渠道服务定位和局部重试。
+        plan.setdefault("title", "")
+        plan.setdefault("caption", "")
+        plan.setdefault("tags", [])
+        from app.core.channels.xiaohongshu.planning import needs_health_notice
+
+        if not needs_health_notice(manuscript, brief):
+            for item in [plan, *plan.get("cards", [])]:
+                for field in ("title", "caption", "text"):
+                    if isinstance(item.get(field), str):
+                        item[field] = strip_generic_advice(item[field])
+        return plan
 
 
 def build_llm(settings: Settings) -> LocalLLM | OpenAICompatibleLLM:

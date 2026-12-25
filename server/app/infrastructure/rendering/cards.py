@@ -11,7 +11,11 @@ from importlib.resources import files
 from pathlib import Path
 from typing import Any
 
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFont, ImageOps
+
+from app.config import Settings
+from app.infrastructure.models.image import QwenImage
+from app.infrastructure.rendering.prompts import build_image_prompt
 
 
 class RenderError(Exception):
@@ -29,7 +33,8 @@ class RenderError(Exception):
 
 
 class CardRenderer:
-    def __init__(self, font_path: Path, template_path: Path | None = None) -> None:
+    def __init__(self, font_path: Path, template_path: Path | None = None, *,
+                 generator: QwenImage | None = None, pet_appearances: dict[str, str] | None = None) -> None:
         """
         读取卡片模板并保存字体路径。
 
@@ -37,6 +42,8 @@ class CardRenderer:
             font_path: 中文字体文件路径。
             template_path: 自定义模板路径，省略时读取内置模板。
         """
+        self.generator = generator
+        self.pet_appearances = pet_appearances or {}
         resource = template_path or files("resources").joinpath("card_template.json")
         self.template = json.loads(resource.read_text(encoding="utf-8"))
         self.font_path = font_path
@@ -85,20 +92,72 @@ class CardRenderer:
             lines.append(current)
         return lines
 
-    def render(self, card: dict[str, Any], project_label: str = "宠物研究所") -> tuple[bytes, dict[str, Any]]:
-        """
-        绘制一张封面或正文卡片。
+    @classmethod
+    def from_settings(cls, settings: Settings) -> "CardRenderer":
+        """正式服务和模拟服务共用配图配置，密钥留空时使用本地模板。"""
+        generator = QwenImage(settings) if settings.active_image_model != "local" else None
+        return cls(settings.font_path, settings.card_template_path, generator=generator,
+                   pet_appearances=settings.pet_appearances)
 
-        先确定标题占用的空间，再尝试缩小正文，给页脚保留位置。
-        标题超出行数限制或正文缩到下限仍放不下时抛出 RenderError。
+    @property
+    def image_model(self) -> str:
+        return self.generator.model if self.generator else "local"
 
-        Args:
-            card: 单张卡片的数据，包括页码、标题和正文。
-            project_label: 显示在卡片顶部的品牌文字。
+    async def close(self) -> None:
+        """释放图片接口使用的 HTTP 连接池。"""
+        if self.generator:
+            await self.generator.client.aclose()
 
-        Returns:
-            PNG 字节和页码、画布尺寸、实际正文字号等元数据。
-        """
+    async def render_card(self, card: dict[str, Any], species: str, project_label: str = "宠物研究所", *,
+                          character: str = "", column: str = "", medical: bool = False,
+                          evidence_hint: str = "", page_count: int | None = None) -> tuple[bytes, dict[str, Any]]:
+        """先检查排版，再按画面简报生成配图。排版失败不消耗生图额度。"""
+        if not character:
+            character = self.pet_appearances.get(species) or (
+                "奶油色虎斑猫，戴浅绿色项圈" if "猫" in species else f"{species}，戴浅绿色项圈"
+            )
+        prompt = build_image_prompt(card, character, column, medical=medical)
+        if not self.generator:
+            content, metadata = self.render(card, project_label, evidence_hint=evidence_hint, page_count=page_count)
+            metadata["image_prompt"] = prompt
+            return content, metadata
+        image, metadata, bounds = self._draw_template(card, project_label, True, evidence_hint, page_count)
+        illustration = await self.generator.generate(prompt)
+        self._paste_art(image, illustration, bounds)
+        metadata.update(image_prompt=prompt, image_model=self.generator.model,
+                        generation_parameters=dict(self.generator.parameters), ai_generated=True)
+        return self._encode(image), metadata
+
+    def render(self, card: dict[str, Any], project_label: str = "宠物研究所", *,
+               illustration: Image.Image | None = None, evidence_hint: str = "",
+               page_count: int | None = None) -> tuple[bytes, dict[str, Any]]:
+        """离线模板也支持调用方提供的本地插画。"""
+        image, metadata, bounds = self._draw_template(
+            card, project_label, illustration is not None, evidence_hint, page_count
+        )
+        if illustration is not None:
+            self._paste_art(image, illustration, bounds)
+        return self._encode(image), metadata
+
+    @staticmethod
+    def _encode(image: Image.Image) -> bytes:
+        output = io.BytesIO()
+        image.save(output, format="PNG", optimize=True)
+        return output.getvalue()
+
+    def _paste_art(self, image: Image.Image, illustration: Image.Image, bounds: tuple[int, int, int, int]) -> None:
+        """取竖版插画对应的非留白区，避免把整张图再次缩进小框。"""
+        left, top, right, bottom = bounds
+        source = illustration.convert("RGB")
+        if source.width * image.height == source.height * image.width:
+            source = source.resize(image.size, Image.Resampling.LANCZOS).crop(bounds)
+        else:
+            # 兼容其他比例的本地素材，保留完整主体。
+            source = ImageOps.pad(source, (right - left, bottom - top), color=self.template["colors"]["background"])
+        image.paste(source, (left, top))
+
+    def _draw_template(self, card: dict[str, Any], project_label: str, has_art: bool, evidence_hint: str,
+                       page_count: int | None) -> tuple[Image.Image, dict[str, Any], tuple[int, int, int, int]]:
         page = int(card["page"])
         if page in self.fail_pages:
             raise RenderError(page, f"测试注入：第 {page} 页渲染失败")
@@ -108,45 +167,94 @@ class CardRenderer:
         width, height, margin = layout["width"], layout["height"], layout["margin"]
         image = Image.new("RGB", (width, height), colors["background"])
         draw = ImageDraw.Draw(image)
-        inset = layout["inset"]
-        draw.rounded_rectangle((inset, inset, width - inset, height - inset), radius=layout["radius"],
-                               fill=colors["panel"], outline=colors["border"], width=layout["border_width"])
-        for bounds in layout["ellipses"]:
-            draw.ellipse(bounds, fill=colors["accent"])
-        label_font = self._font(typography["label"])
-        draw.text((margin, layout["label_y"]), project_label, font=label_font, fill=colors["label"])
         cover = card.get("kind") == "cover"
+        end = height - layout["footer_space"]
+        art_top = layout.get("cover_art_top", int(height * .35)) if cover else layout.get("inner_art_top", int(height * .42))
+        art_left = 0 if cover else layout.get("inner_art_left", int(width * .52))
+        bounds = (art_left, art_top, width, end)
+        text_width = width - 2 * margin
+        label_font = self._font(typography["label"], bold=True)
+        label_y = layout["label_y"]
+        draw.ellipse((margin, label_y + 9, margin + 22, label_y + 31), fill=colors["accent"])
+        label = project_label
+        if draw.textlength(label, font=label_font) > text_width - 42:
+            label = self._wrap(draw, label, label_font, text_width - 42 - int(label_font.getlength("…")))[0] + "…"
+        draw.text((margin + 42, label_y), label, font=label_font, fill=colors["label"])
+        draw.line((margin, label_y + 66, width - margin, label_y + 66), fill=colors["border"], width=2)
+
         title_size = typography["cover"] if cover else typography["title"]
         title_font = self._font(title_size, bold=True)
-        title_lines = self._wrap(draw, card["title"], title_font, width - margin * 2)
+        title_lines = self._wrap(draw, card["title"], title_font, text_width)
+        # 封面优先在问题和清单之间断行，避免把「清单」两个字单独挤到下一行。
+        if cover and len(title_lines) == 2:
+            title = card["title"]
+            for split in range(1, len(title)):
+                if title[split - 1] in "？?！!，：":
+                    parts = [title[:split], title[split:]]
+                    if all(draw.textlength(part, font=title_font) <= text_width for part in parts):
+                        title_lines = parts
+                        break
         if len(title_lines) > typography["max_title_lines"]:
             raise RenderError(page, "标题过长，需重新提炼")
         y = layout["cover_y"] if cover else layout["title_y"]
+        if not has_art:
+            y += height // 5 if cover else height // 10
         for line in title_lines:
             draw.text((margin, y), line, font=title_font, fill=colors["title"])
             y += title_size + layout["title_spacing"]
-        y += layout["title_gap"]
-        draw.rounded_rectangle((margin, y, margin + layout["rule_width"], y + layout["rule_height"]), radius=layout["rule_radius"], fill=colors["accent"])
-        y += layout["body_gap"]
 
-        # 每次缩小一个模板指定的步长，直到正文可以放进剩余空间。
-        body_size = typography["body"]
+        if cover:
+            y += 16 if has_art else 64
+            body_limit = art_top - 12 if has_art else end - margin
+            body_size = min(typography["body"], 36) if has_art else typography["body"]
+        else:
+            y += layout["title_gap"]
+            draw.rounded_rectangle((margin, y, margin + layout["rule_width"], y + layout["rule_height"]),
+                                   radius=layout["rule_radius"], fill=colors["accent"])
+            y += layout["body_gap"]
+            body_limit = end - 28
+            body_size = typography["body"] if has_art else typography["body"] + 8
+            if has_art:
+                text_width = art_left - margin - 30
+                if y >= art_top:
+                    raise RenderError(page, "标题与插画区域重叠")
+
+        # 同一页先按模板字号排版，必要时逐步缩小。保留每项独立换行。
         for body_size in range(body_size, typography["min_body"] - 1, -typography["body_step"]):
             body_font = self._font(body_size)
-            lines = self._wrap(draw, card["text"], body_font, width - margin * 2)
+            paragraphs = [self._wrap(draw, line, body_font, text_width) for line in card["text"].splitlines()]
             line_height = int(body_size * typography["line_spacing"])
-            if y + len(lines) * line_height < height - layout["footer_space"]:
+            paragraph_gap = 0 if cover else body_size // 2
+            body_height = sum(map(len, paragraphs)) * line_height + (len(paragraphs) - 1) * paragraph_gap
+            if y + body_height <= body_limit:
                 break
         else:
             raise RenderError(page, "正文溢出，需重新提炼")
-        for line in lines:
-            draw.text((margin, y), line, font=body_font, fill=colors["body"])
-            y += line_height
+        if not has_art:
+            padding = 28
+            draw.rounded_rectangle((margin - padding, y - padding, width - margin + padding,
+                                    y + body_height + padding), radius=layout["radius"], fill=colors["panel"])
+            draw.rounded_rectangle((margin - padding, y, margin - padding + 7, y + body_height),
+                                   radius=4, fill=colors["accent"])
+        for paragraph in paragraphs:
+            for line in paragraph:
+                draw.text((margin, y), line, font=body_font, fill=colors["body"])
+                y += line_height
+            y += paragraph_gap
+
         footer_font = self._font(typography["footer"])
-        draw.text((margin, height - layout["footer_bottom"]), "同一已审版本 · 摘要不能替代完整阅读", font=footer_font, fill=colors["footer"])
-        page_text = f"{page:02d}"
+        page_text = f"{page:02d} / {page_count:02d}" if page_count else f"{page:02d}"
         page_width = draw.textlength(page_text, font=footer_font)
-        draw.text((width - margin - page_width, height - layout["footer_bottom"]), page_text, font=footer_font, fill=colors["footer"])
-        output = io.BytesIO()
-        image.save(output, format="PNG", optimize=True)
-        return output.getvalue(), {"width": width, "height": height, "body_font_size": body_size, "text_overflow": False, "page": page}
+        footer_y = height - layout["footer_bottom"]
+        draw.text((width - margin - page_width, footer_y), page_text, font=footer_font, fill=colors["footer"])
+        if evidence_hint:
+            hint_lines = self._wrap(draw, evidence_hint, footer_font, width - 2 * margin - int(page_width) - 32)
+            if len(hint_lines) > 2:
+                raise RenderError(page, "证据提示过长")
+            for index, line in enumerate(hint_lines):
+                draw.text((margin, footer_y + (index - len(hint_lines) + 1) * 34), line,
+                          font=footer_font, fill=colors["footer"])
+        metadata = {"width": width, "height": height, "body_font_size": body_size, "text_overflow": False,
+                    "page": page, "visual_brief": card.get("visual_brief", {}), "image_prompt": "",
+                    "image_model": "local", "generation_parameters": {}, "ai_generated": False}
+        return image, metadata, bounds

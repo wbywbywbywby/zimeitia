@@ -5,58 +5,41 @@
     "border": "#254E45",
     "accent": "#E8A87C",
     "label": "#52766B",
-    "title": "#183F37",
+    "title": "#254E45",
     "body": "#2F3E39",
-    "footer": "#71827C"
+    "footer": "#52766B"
   },
   "layout": {
     "width": 1080,
     "height": 1440,
-    "margin": 88,
+    "margin": 80,
     "inset": 40,
     "radius": 42,
     "border_width": 3,
-    "ellipses": [
-      [
-        830,
-        90,
-        970,
-        230
-      ],
-      [
-        790,
-        175,
-        865,
-        250
-      ],
-      [
-        890,
-        175,
-        965,
-        250
-      ]
-    ],
-    "label_y": 92,
-    "cover_y": 300,
-    "title_y": 250,
-    "title_spacing": 24,
-    "title_gap": 58,
+    "label_y": 65,
+    "cover_y": 156,
+    "title_y": 196,
+    "title_spacing": 12,
+    "title_gap": 30,
     "rule_width": 90,
     "rule_height": 10,
     "rule_radius": 5,
-    "body_gap": 70,
-    "footer_space": 190,
-    "footer_bottom": 130
+    "body_gap": 48,
+    "footer_space": 120,
+    "footer_bottom": 82,
+    "cover_art_top": 504,
+    "inner_art_top": 600,
+    "inner_art_left": 560
   },
   "typography": {
     "label": 30,
-    "cover": 66,
-    "title": 58,
-    "max_title_lines": 4,
-    "body": 44,
+    "cover": 84,
+    "title": 62,
+    "max_title_lines": 2,
+    "body": 42,
     "min_body": 30,
     "body_step": 2,
-    "line_spacing": 1.65,
+    "line_spacing": 1.5,
     "footer": 28
   }
 }

@@ -49,6 +49,7 @@ class Runtime:
 
         先关闭支持 close() 的模型和发布客户端，再关闭检查点池及业务池。
         """
+        await self.services.xhs.renderer.close()
         if hasattr(self.llm, "close"):
             await self.llm.close()
         if hasattr(self.publisher, "close"):
@@ -92,7 +93,7 @@ async def create_runtime(settings: Settings | None = None, *, setup_checkpoint: 
     llm = build_llm(settings)
     publisher = build_publisher(settings)
     storage = FileStorage(settings.storage_path)
-    renderer = CardRenderer(settings.font_path, settings.card_template_path)
+    renderer = CardRenderer.from_settings(settings)
     projects = ProjectService(db, settings.publisher_provider)
     reviews = ReviewService(db)
     topics = TopicService(db, llm, reviews)

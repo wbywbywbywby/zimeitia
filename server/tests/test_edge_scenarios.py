@@ -50,7 +50,7 @@ async def test_restart_keeps_review_and_rejects_old_page(client, runtime):
 
 
 async def test_medical_claims_block_approval_until_verified_evidence(client, runtime):
-    project_id = await create_project(client, column="宠物健康科普", requirements="疫苗与健康检查", species="猫")
+    project_id = await create_project(client, column="宠物健康科普", requirements="疫苗接种间隔", species="猫")
     await drain_worker(runtime)
     await select_first_topic(client, runtime, project_id)
     state = await progress(client, project_id)
@@ -140,7 +140,7 @@ async def test_single_page_failure_keeps_successful_pages_and_wechat(client, run
     wechat_after = next(item for item in outputs if item["channel"] == "wechat")
     assert wechat_after["id"] == wechat_row["id"]
     preview = (await client.get(f"/api/v1/releases/{state['latest_release']['id']}/preview")).json()
-    assert len(preview["xhs"]["images"]) == 4
+    assert 5 <= len(preview["xhs"]["images"]) <= 6
     assert all(image["status"] == "ready" for image in preview["xhs"]["images"])
 
 

@@ -9,6 +9,7 @@ from typing import Any
 
 from psycopg.types.json import Jsonb
 
+from app.core.clinical import DISCLAIMER, is_clinical, strip_generic_advice
 from app.core.errors import DomainError, require
 from app.core.ids import new_id
 from app.core.services.base import BaseService
@@ -16,41 +17,47 @@ from app.infrastructure.models import LLM
 
 
 def normalize_claims(body: str, supplied: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """
-    整理模型返回的主张并补查正文中的诊疗表述。
-
-    主张编号必须唯一。未知风险或命中诊疗关键词的句子进入医疗证据核查。
-
-    Args:
-        body: 稿件正文。
-        supplied: 模型返回的主张列表。
-
-    Returns:
-        带主张编号、正文片段和风险标签的列表。
-    """
-    # 模型可能漏标诊疗主张，所以这里再扫描正文，避免危险内容绕过资料核查。
-    claims = [dict(claim) for claim in supplied]
-    ids = {claim.get("id") for claim in claims}
-    require(None not in ids and len(ids) == len(claims), "invalid_claim_ids", "主张编号必须存在且唯一", status_code=502)
-    for claim in claims:
-        if claim.get("risk") not in {"general", "medical"}:
-            claim["risk"] = "medical"
-    for sentence in re.split(r"[。！？；\n]", body):
+    """按正文核对风险，保留已有主张编号，补上漏标的诊疗原句。"""
+    ids = {claim.get("id") for claim in supplied}
+    require(None not in ids and len(ids) == len(supplied), "invalid_claim_ids", "主张编号必须存在且唯一", status_code=502)
+    claims = [dict(claim, risk="general") for claim in supplied if claim.get("text") and claim["text"] in body]
+    flagged_ids = {claim["id"] for claim in supplied if claim.get("risk") == "medical"}
+    for sentence in re.split(r"(?<=[。！？；!?])|\n", body):
         sentence = sentence.strip()
-        if not re.search(r"确诊|诊断为|可诊断|可以诊断|用药|服用|给药|剂量|治疗|疫苗|驱虫|毫克|mg/kg", sentence, re.I):
+        if not sentence or sentence.startswith("#"):
             continue
-        matched = [claim for claim in claims if claim.get("text") and claim["text"] in sentence]
-        if matched:
-            for claim in matched:
-                claim["risk"] = "medical"
-        else:
-            number = len(claims) + 1
-            while f"checked-{number}" in ids:
-                number += 1
-            claim_id = f"checked-{number}"
-            claims.append({"id": claim_id, "text": sentence, "risk": "medical"})
-            ids.add(claim_id)
+        matches = [claim for claim in claims if claim["text"] in sentence]
+        flagged = any(claim["id"] in flagged_ids for claim in matches)
+        if not is_clinical(sentence, flagged):
+            continue
+        # 同一句中可能有多个模型摘录，只用最相关的一个编号要求补证。
+        relevant = [claim for claim in matches if is_clinical(claim["text"], claim["id"] in flagged_ids)]
+        if relevant:
+            claim = max(relevant, key=lambda item: len(item["text"]))
+            claim.update(text=sentence, risk="medical")
+            continue
+        number = len(claims) + 1
+        while f"checked-{number}" in ids:
+            number += 1
+        claim_id = f"checked-{number}"
+        claims.append({"id": claim_id, "text": sentence, "risk": "medical"})
+        ids.add(claim_id)
     return claims
+
+
+def prepare_draft(content: dict[str, Any]) -> dict[str, Any]:
+    """初稿和改稿共用同一份正文与主张，清理后再交给核查和渠道制作。"""
+    body = content.get("body") or ""
+    claims = normalize_claims(body, content.get("claims") or [])
+    if any(claim["risk"] == "medical" for claim in claims):
+        if "不能替代专业兽医诊疗" not in body:
+            body = body.rstrip() + "\n\n" + DISCLAIMER
+    else:
+        body = strip_generic_advice(body)
+        claims = [claim for claim in claims if claim["text"] in body]
+    require(any(line.strip() and not line.lstrip().startswith("#") for line in body.splitlines()),
+            "empty_manuscript", "稿件缺少有效正文", status_code=502)
+    return {**content, "body": body, "claims": claims}
 
 
 class ManuscriptService(BaseService):
@@ -114,7 +121,7 @@ class ManuscriptService(BaseService):
             "FROM sources WHERE source_set_id = %s ORDER BY created_at, id", (source_set_id,)
         )
         generated = await self.llm.write_draft({**brief, "references": references}, topic, feedback, parent)
-        require(bool(generated.get("body")), "empty_manuscript", "模型未生成正文", status_code=502)
+        generated = prepare_draft(generated)
         # 按当前项目已有版本号计算下一个编号。
         row = await self.db.fetch_one("SELECT COALESCE(MAX(version_no), 0) + 1 AS version_no FROM manuscript_versions WHERE project_id = %s", (project_id,))
         version_id = new_id("draft")
@@ -123,7 +130,8 @@ class ManuscriptService(BaseService):
             await conn.execute(
                 "INSERT INTO manuscript_versions(id, project_id, parent_id, version_no, source_set_id, title, body, claims) "
                 "VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
-                (version_id, project_id, parent_id, row["version_no"], source_set_id, generated["title"], generated["body"], Jsonb(normalize_claims(generated["body"], generated.get("claims") or []))),
+                (version_id, project_id, parent_id, row["version_no"], source_set_id,
+                 generated["title"], generated["body"], Jsonb(generated["claims"])),
             )
         return await self.get(version_id)
 

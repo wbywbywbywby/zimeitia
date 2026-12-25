@@ -4,6 +4,7 @@ import pytest
 from PIL import Image
 
 from app.core.graph import NODE_FUNCTIONS
+from app.core.channels.xiaohongshu.planning import validate_plan
 from app.core.state import AgentState
 from app.infrastructure.models import LocalLLM
 from app.infrastructure.rendering import CardRenderer
@@ -26,18 +27,61 @@ def test_state_and_graph_follow_architecture_contract():
 
 
 @pytest.mark.asyncio
-async def test_offline_model_creates_four_openable_chinese_cards():
+async def test_offline_model_creates_five_openable_chinese_cards():
     llm = LocalLLM()
     brief = {"column": "科学养宠知识", "species": "猫", "requirements": "航空箱出门", "audience": "新手"}
     topics = await llm.generate_topics(brief, [], 1)
     manuscript = await llm.write_draft(brief, topics[0])
     plan = await llm.plan_xhs(brief, manuscript)
-    assert len(plan["cards"]) == 4
+    assert not validate_plan(plan, manuscript, brief)
+    assert [card["kind"] for card in plan["cards"]] == ["cover", "summary", "summary", "summary", "closing"]
+    assert 10 <= len(plan["title"]) <= 18
+    assert 6 <= len(set(plan["tags"])) <= 8
+    assert plan["caption"].endswith("？")
+    assert "兽医" not in plan["caption"]
+    assert plan["cards"][0]["visual_brief"]["subject"] == plan["cards"][-1]["visual_brief"]["subject"]
+    assert "收藏" in plan["cards"][-1]["text"] and "关注" in plan["cards"][-1]["text"]
     renderer = CardRenderer(Settings().font_path)
     for card in plan["cards"]:
+        visual = card["visual_brief"]
+        assert {"subject", "action", "setting", "props", "mood", "composition", "avoid"} <= visual.keys()
+        assert card["text"] not in str(visual)
+        assert card["source_excerpt"] in manuscript["body"]
         content, metadata = renderer.render(card)
         image = Image.open(io.BytesIO(content))
         image.verify()
         assert image.size == (1080, 1440)
         assert metadata["text_overflow"] is False
+
+
+async def test_health_plan_keeps_approved_claim_and_care_notice():
+    llm = LocalLLM()
+    brief = {"column": "宠物健康科普", "species": "猫", "requirements": "疫苗接种间隔"}
+    manuscript = await llm.write_draft(brief, {"title": "疫苗接种间隔"})
+    plan = await llm.plan_xhs(brief, manuscript)
+    assert not validate_plan(plan, manuscript, brief)
+    assert len(plan["cards"]) == 6
+    assert manuscript["claims"][-1]["text"] in plan["cards"][-2]["text"]
+    assert "不能替代专业兽医诊疗" in plan["cards"][-1]["text"]
+    assert "及时就医" in plan["cards"][-1]["text"]
+    plan["cards"][-1]["text"] = "先收藏，关注我一起学养宠。"
+    assert validate_plan(plan, manuscript, brief) == {6}
+
+
+async def test_plan_rejects_bad_excerpt_or_visual_on_affected_pages():
+    manuscript = {
+        "title": "毛发梳理",
+        "body": "# 毛发梳理\n\n## 先选梳子\n\n准备圆头梳子。\n\n## 饮水\n\n保持水碗干净。\n\n## 休息\n\n留出安静的休息角落。",
+        "claims": [],
+    }
+    plan = await LocalLLM().plan_xhs({"species": "狗"}, manuscript)
+    assert not validate_plan(plan, manuscript)
+    assert "梳子" in plan["cards"][1]["visual_brief"]["props"][0]
+    assert "水碗" in plan["cards"][2]["visual_brief"]["props"][0]
+    plan["cards"][1]["source_excerpt"] = "没有出现在稿子里的内容"
+    plan["cards"][2]["visual_brief"]["action"] = plan["cards"][2]["text"]
+    del plan["cards"][3]["visual_brief"]["avoid"]
+    assert validate_plan(plan, manuscript) == {2, 3, 4}
+    plan["cards"].pop()
+    assert validate_plan(plan, manuscript) == {1, 2, 3, 4}
 

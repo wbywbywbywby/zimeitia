@@ -70,6 +70,25 @@ class Settings(BaseSettings):
         """自动模式下空密钥保留离线体验，显式指定外部接口时必须提供密钥。"""
         return self.llm_provider == "local" or (self.llm_provider == "auto" and not self.llm_api_key)
 
+    # 图片模型使用独立的阿里云密钥。留空时由 Pillow 单独制作卡片。
+    image_provider: Literal["auto", "local", "dashscope"] = Field(default="auto", alias="IMAGE_PROVIDER")
+    image_api_style: Literal["auto", "openai", "dashscope"] = Field(default="auto", alias="IMAGE_API_STYLE")
+    image_timeout_seconds: float = Field(default=600, gt=0, alias="IMAGE_TIMEOUT_SECONDS")
+    pet_appearances: dict[str, str] = Field(default_factory=dict, alias="PET_APPEARANCES")
+    dashscope_api_key: SecretStr | None = Field(default=None, alias="DASHSCOPE_API_KEY")
+    image_base_url: str = Field(
+        default="https://llm-kwjgmfyzqyym6dpc.cn-beijing.maas.aliyuncs.com/compatible-mode/v1",
+        alias="IMAGE_BASE_URL",
+    )
+    image_model: str = Field(default="qwen-image-3.0", alias="IMAGE_MODEL")
+
+    @property
+    def active_image_model(self) -> str:
+        """返回当前启用的配图模型名称，供启动脚本和健康检查使用。"""
+        if self.image_provider != "local" and self.dashscope_api_key and self.dashscope_api_key.get_secret_value().strip():
+            return self.image_model
+        return "local"
+
     # 公众号配置按目标账号编号查找。发布器默认使用测试模式。
     wechat_accounts: dict[str, WechatAccount] = Field(default_factory=dict, alias="WECHAT_ACCOUNTS")
     publisher_provider: str = Field(default="test", alias="PUBLISHER_PROVIDER")

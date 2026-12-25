@@ -9,6 +9,7 @@ from typing import Any
 
 from psycopg.types.json import Jsonb
 
+from app.core.channels.xiaohongshu.production import prepare_cards
 from app.core.errors import require
 from app.core.ids import new_id
 from app.core.services.base import BaseService
@@ -73,18 +74,14 @@ class XiaohongshuService(BaseService):
                 previous = await self.result(latest["id"])
                 if previous["status"] == "ready":
                     return previous
-        plan = previous.get("plan") if previous else None
-        failed = set(previous.get("failed_pages", [])) if previous else set()
-        # 再次请求卡片规划，同页码的成功卡片继续沿用旧内容。
-        if plan and failed:
-            fresh = await self.llm.plan_xhs(brief, manuscript)
-            old_cards = plan.get("cards", [])
-            good = {card.get("page"): card for card in old_cards if card.get("page") not in failed}
-            plan = {**plan, "cards": [good.get(card.get("page"), card) for card in fresh.get("cards", [])]}
-        if not plan:
-            plan = await self.llm.plan_xhs(brief, manuscript)
-        cards = plan.get("cards", [])
-        failed_pages = self._validate_plan(cards, manuscript)
+        project = await self.db.fetch_one(
+            "SELECT p.brand_snapshot, b.name FROM projects p JOIN brands b ON p.brand_id = b.id WHERE p.id = %s",
+            (project_id,),
+        )
+        brand = {"name": project["name"], **(project["brand_snapshot"] or {})}
+        batch = await prepare_cards(self.llm, brief, manuscript, brand, check_result, previous)
+        plan, errors = batch.plan, batch.errors
+        cards = plan["cards"]
         version_row = await self.db.fetch_one(
             "SELECT COALESCE(MAX(version_no), 0) + 1 AS n FROM channel_products WHERE project_id = %s AND source_version_id = %s AND channel = 'xhs'",
             (project_id, approved_version_id),
@@ -94,52 +91,42 @@ class XiaohongshuService(BaseService):
         await self.db.execute(
             "INSERT INTO channel_products(id, project_id, source_version_id, channel, version_no, status, content, error) "
             "VALUES (%s, %s, %s, 'xhs', %s, 'building', %s, %s)",
-            (product_id, project_id, approved_version_id, version_no, Jsonb({"plan": plan}), Jsonb({"failed_pages": sorted(failed_pages)} if failed_pages else None)),
+            (product_id, project_id, approved_version_id, version_no, Jsonb({"plan": plan}),
+             Jsonb({"failed_pages": sorted(errors)} if errors else None)),
         )
-        reusable: dict[int, dict[str, Any]] = {}
-        if previous and previous.get("product_id"):
-            old_assets = await self.db.fetch_all(
-                "SELECT * FROM assets WHERE product_id = %s AND kind = 'xhs_image' AND status = 'ready'", (previous["product_id"],)
-            )
-            reusable = {asset["page_no"]: asset for asset in old_assets}
-        errors = {int(page): "摘要卡规划或校验失败" for page in failed_pages}
-        for card in cards:
-            page = int(card.get("page", 0))
-            # 新成品记录引用旧图片路径和校验值，避免重复渲染。
-            if page in reusable and page not in errors and page not in failed:
-                old = reusable[page]
+        for page, card in enumerate(cards, 1):
+            if page in errors:
+                continue
+            # 新成品引用旧图片路径和校验值，避免重复生图。
+            if page in batch.reusable:
+                old = batch.reusable[page]
                 await self.db.execute(
                     "INSERT INTO assets(id, project_id, source_version_id, channel, product_id, page_no, kind, relative_path, sha256, mime_type, status, metadata) "
                     "VALUES (%s, %s, %s, 'xhs', %s, %s, 'xhs_image', %s, %s, 'image/png', 'ready', %s)",
-                    (new_id("asset"), project_id, approved_version_id, product_id, page, old["relative_path"], old["sha256"], Jsonb({**old["metadata"], "reused_from_asset_id": old["id"]})),
+                    (new_id("asset"), project_id, approved_version_id, product_id, page, old["relative_path"],
+                     old["sha256"], Jsonb({**old["metadata"], "reused_from_asset_id": old["id"]})),
                 )
                 continue
-            if page in errors:
-                continue
             try:
-                content, metadata = self.renderer.render(card)
+                content, metadata = await batch.render(self.renderer, card)
                 relative = f"{brand_id}/{project_id}/{approved_version_id}/xhs/{product_id}/page-{page:02d}.png"
                 checksum = self.storage.write_bytes(relative, content)
                 await self.db.execute(
                     "INSERT INTO assets(id, project_id, source_version_id, channel, product_id, page_no, kind, relative_path, sha256, mime_type, status, metadata) "
                     "VALUES (%s, %s, %s, 'xhs', %s, %s, 'xhs_image', %s, %s, 'image/png', 'ready', %s)",
-                    (new_id("asset"), project_id, approved_version_id, product_id, page, relative, checksum, Jsonb({**metadata, "title": card["title"], "source_excerpt": card["source_excerpt"]})),
+                    (new_id("asset"), project_id, approved_version_id, product_id, page, relative, checksum, Jsonb(metadata)),
                 )
             except Exception as exc:
                 errors[page] = str(exc)
         assets = await self.db.fetch_all("SELECT * FROM assets WHERE product_id = %s AND kind = 'xhs_image' ORDER BY page_no", (product_id,))
         ready_pages = {asset["page_no"] for asset in assets}
-        for card in cards:
-            page = int(card.get("page", 0))
+        for page in range(1, len(cards) + 1):
             if page not in ready_pages and page not in errors:
                 errors[page] = "图片未生成"
         for asset in assets:
             if asset["metadata"].get("text_overflow"):
                 errors[asset["page_no"]] = "文字溢出"
-        medical = any(claim.get("risk") == "medical" for claim in manuscript["claims"])
-        if medical and not any("不能替代专业兽医诊疗" in card.get("text", "") for card in cards):
-            errors[cards[-1]["page"] if cards else 1] = "摘要卡缺少兽医诊疗边界提示"
-        status = "ready" if not errors and 3 <= len(assets) <= 5 else "failed"
+        status = "ready" if not errors and len(assets) == len(cards) else "failed"
         error = {"failed_pages": sorted(errors), "reasons": {str(k): v for k, v in errors.items()}} if errors else None
         await self.db.execute(
             "UPDATE channel_products SET status = %s, error = %s, updated_at = now() WHERE id = %s",
@@ -147,31 +134,6 @@ class XiaohongshuService(BaseService):
         )
         return await self.result(product_id)
 
-    @staticmethod
-    def _validate_plan(cards: list[dict[str, Any]], manuscript: dict[str, Any]) -> set[int]:
-        """
-        检查页数、顺序、封面、必要字段及摘录是否来自原稿。
-
-        Args:
-            cards: 按页码排列的卡片计划。
-            manuscript: 当前稿件，包含标题、正文和主张。
-
-        Returns:
-            需要修复的页码集合，空集合表示计划通过。
-        """
-        errors: set[int] = set()
-        pages = [card.get("page") for card in cards]
-        if not 3 <= len(cards) <= 5 or pages != list(range(1, len(cards) + 1)):
-            return {int(page) for page in pages if isinstance(page, int)} or {1}
-        if cards[0].get("kind") != "cover":
-            errors.add(1)
-        for card in cards:
-            page = int(card["page"])
-            if not card.get("title") or not card.get("text") or not card.get("source_excerpt"):
-                errors.add(page)
-            elif card["source_excerpt"] not in manuscript["body"]:
-                errors.add(page)
-        return errors
 
     async def result(self, product_id: str) -> dict[str, Any]:
         """读取小红书成品及所有图片资源。"""

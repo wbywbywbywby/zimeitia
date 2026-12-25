@@ -14,12 +14,13 @@ from langgraph.checkpoint.memory import InMemorySaver
 
 from app.config import Settings, get_settings
 from app.core.channels.wechat.service import render_article
+from app.core.channels.xiaohongshu.production import prepare_cards
 from app.core.errors import require
 from app.core.graph import build_graph
 from app.core.ids import iso_now, new_id
 from app.core.runner import WorkflowRunner
 from app.core.services.evidence import VERIFIED_TYPES
-from app.core.services.manuscripts import normalize_claims
+from app.core.services.manuscripts import prepare_draft
 from app.core.services.publishing import build_archive, validate_link
 from app.infrastructure.models import LocalLLM, build_llm
 from app.infrastructure.models.llm import compact_summary
@@ -67,15 +68,17 @@ class MockRuntime:
         )
         self.temp = TemporaryDirectory(prefix="zimeitiai-mock-")
         self.storage = FileStorage(Path(self.temp.name))
-        # 只接入文字模型，模拟数据和发布器始终保留在本地。
-        self.llm = build_llm(get_settings())
+        # 文字和图片各自读取模型配置，模拟数据和发布器保留在本地。
+        model_settings = get_settings()
+        self.llm = build_llm(model_settings)
         self.local_model = LocalLLM()
         self.demo_project_id = None
         self.publisher = TestPublisher()
-        self.renderer = CardRenderer(self.settings.font_path)
+        self.renderer = CardRenderer.from_settings(model_settings)
         # 每个字典按记录编号索引，项目、稿件和审核记录通过各自的编号关联。
         self.projects = {}
         self.brands = {}
+        self.brand_configs = {}
         self.jobs = {}
         self.batches = {}
         self.drafts = {}
@@ -99,6 +102,7 @@ class MockRuntime:
         await self.queue.join()
         self.worker.cancel()
         await asyncio.gather(self.worker, return_exceptions=True)
+        await self.renderer.close()
         if hasattr(self.llm, "close"):
             await self.llm.close()
         self.temp.cleanup()
@@ -200,9 +204,12 @@ class MockProjects(MockService):
         else:
             brand_id = new_id("brand")
             self.data.brands[brand_id] = brand_name
+            if brief.get("pet_appearance"):
+                self.data.brand_configs[brand_id] = {"pet_appearances": {brief["species"]: brief["pet_appearance"]}}
         project_id, thread_id = new_id("proj"), new_id("thread")
         self.data.projects[project_id] = dict(
             id=project_id, brand_id=brand_id, brand_name=brand_name, thread_id=thread_id,
+            brand_snapshot={"name": brand_name, **self.data.brand_configs.get(brand_id, {})},
             brief=brief, status="queued", current_stage="created", workflow_status="queued",
             pending_action=None, allowed_actions=[], latest_manuscript=None, latest_release=None,
             created_at=iso_now(), last_error=None,
@@ -354,7 +361,7 @@ class MockManuscripts(MockService):
         parent = lookup(self.data.drafts, parent_id) if parent_id else None
         references = self.data.sources[source_set_id]["sources"]
         content = await self.data.llm.write_draft({**brief, "references": references}, topic, feedback, parent)
-        content["claims"] = normalize_claims(content["body"], content["claims"])
+        content = prepare_draft(content)
         draft = dict(**content, id=new_id("draft"), project_id=project_id,
                      version_no=len(await self.list_versions(project_id)) + 1, parent_id=parent_id,
                      source_set_id=source_set_id, status="draft", check_result=None, created_at=iso_now())
@@ -487,7 +494,7 @@ class MockChannel(MockService):
 
     async def build(self, project_id, brand_id, brief, approved_version_id, check_result, previous=None):
         """
-        使用本地模型和渲染器生成小红书卡片，或生成公众号排版稿。
+        使用与正式模式相同的卡片规划和渲染规则，或生成公众号排版稿。
 
         Args:
             project_id: 本次创作任务的编号。
@@ -495,7 +502,7 @@ class MockChannel(MockService):
             brief: 创作要求，包含栏目、物种、受众、写作要求等信息。
             approved_version_id: 已批准的稿件版本编号。
             check_result: 与稿件和资料版本对应的核查结果。
-            previous: 兼容工作流传入的上一次结果，模拟制作时重新生成。
+            previous: 同一已审版本的上一次结果，重试时复用成功页。
 
         Returns:
             本次制作的成品、来源版本和临时文件信息。
@@ -505,15 +512,36 @@ class MockChannel(MockService):
         product = dict(id=product_id, project_id=project_id, source_version_id=approved_version_id,
                        channel=self.channel, version_no=1, status="ready", error=None)
         if self.channel == "xhs":
-            plan = await self.data.local_model.plan_xhs(brief, draft)
+            require(check_result.get("draft_version_id") == approved_version_id and check_result.get("passed") is True,
+                    "unapproved_source", "小红书成品只能读取核查通过的已审版本")
+            brand = self.data.projects.get(project_id, {}).get("brand_snapshot", {"name": self.data.brands[brand_id]})
+            batch = await prepare_cards(self.data.llm, brief, draft, brand, check_result, previous)
+            plan, errors = batch.plan, batch.errors
             images = []
-            for card in plan["cards"]:
-                png, metadata = self.data.renderer.render(card, self.data.brands[brand_id])
-                page = card["page"]
-                images.append(self.asset(product, "xhs_image", f"page-{page:02d}.png", png,
-                                         page_no=page, metadata=metadata))
+            if previous and previous.get("source_version_id") == approved_version_id:
+                product["version_no"] = previous["version_no"] + 1
+            for page, card in enumerate(plan["cards"], 1):
+                if page in errors:
+                    continue
+                try:
+                    if page in batch.reusable:
+                        old = batch.reusable[page]
+                        asset = dict(old, id=new_id("asset"), product_id=product_id,
+                                     metadata={**old["metadata"], "reused_from_asset_id": old["id"]})
+                        self.data.assets[asset["id"]] = asset
+                    else:
+                        png, metadata = await batch.render(self.data.renderer, card)
+                        asset = self.asset(product, "xhs_image", f"page-{page:02d}.png", png,
+                                           page_no=page, metadata=metadata, status="ready")
+                    images.append(asset)
+                except Exception as exc:
+                    errors[page] = str(exc)
+            failed_pages = sorted(errors)
+            if errors:
+                product.update(status="failed", error={"failed_pages": failed_pages,
+                                                       "reasons": {str(p): errors[p] for p in failed_pages}})
             content = dict(**plan, plan=plan, package_version_id=product_id, images=images,
-                           image_ids=[image["id"] for image in images], failed_pages=[])
+                           image_ids=[image["id"] for image in images], failed_pages=failed_pages)
         else:
             summary = compact_summary(draft["body"], 120)
             body = draft["body"]

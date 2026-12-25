@@ -19,7 +19,7 @@ def test_blank_key_uses_local_model():
 @pytest.mark.asyncio
 async def test_mock_text_flow_with_deepseek(monkeypatch):
     settings = Settings(LLM_PROVIDER="auto", LLM_BASE_URL="https://api.deepseek.com",
-                        LLM_MODEL="deepseek-flash", LLM_API_KEY="test-only")
+                        LLM_MODEL="deepseek-flash", LLM_API_KEY="test-only", DASHSCOPE_API_KEY="")
     monkeypatch.setattr("app.mock.get_settings", lambda: settings)
     requests = []
 
@@ -36,8 +36,10 @@ async def test_mock_text_flow_with_deepseek(monkeypatch):
         if "batch_no" in data:
             result = {"topics": [{"title": f"候选题{i}", "angle": "出行", "reason": "实用"} for i in range(3)]}
         else:
-            result = {"title": "猫咪出行", "body": "# 猫咪出行\n\n## 准备\n\n带上软垫。\n\n## 途中\n\n保持平稳。",
-                      "claims": [{"id": "claim-1", "text": "带上软垫。", "risk": "general"}]}
+            assert "普通养宠稿" in json.loads(payload["messages"][1]["content"])["task"]
+            result = {"title": "猫咪出行", "body": "# 猫咪出行\n\n## 准备\n\n带上软垫。\n\n## 途中\n\n保持平稳。建议咨询专业人士。本文仅供参考。",
+                      "claims": [{"id": "claim-1", "text": "带上软垫。", "risk": "medical"},
+                                 {"id": "claim-2", "text": "建议咨询专业人士。", "risk": "medical"}]}
         return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(result)}}]})
 
     runtime = MockRuntime()
@@ -62,12 +64,17 @@ async def test_mock_text_flow_with_deepseek(monkeypatch):
         await runtime.queue.join()
         draft = state["latest_manuscript"]
         assert draft["title"] == "猫咪出行"
+        assert draft["body"].endswith("保持平稳。")
+        assert draft["check_result"]["passed"]
+        assert "approve" in state["allowed_actions"]
         payload = {"action": "revise", "draft_version_id": draft["id"], "source_set_id": draft["source_set_id"],
                    "feedback": "精简正文"}
         await runtime.services.reviews.submit(project_id, state["pending_action"]["id"], "revise", payload,
                                                "operator", runtime.services.evidence.validator("revise", payload))
         await runtime.queue.join()
         assert state["latest_manuscript"]["version_no"] == 2
+        assert state["latest_manuscript"]["body"] == draft["body"]
+        assert state["latest_manuscript"]["check_result"]["passed"]
         assert len(requests) == 3 and requests[-1]["feedback"] == "精简正文"
         assert requests[-1]["parent"]["body"] == draft["body"]
         assert "check_result" not in requests[-1]["parent"]

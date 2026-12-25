@@ -43,7 +43,7 @@ async def test_http_to_postgres_worker_graph_and_manual_exports(client, runtime)
     preview = (await client.get(f"/api/v1/releases/{release_id}/preview")).json()
     assert preview["source_version_id"] == second_draft["id"]
     assert preview["xhs"]["source_version_id"] == preview["wechat"]["source_version_id"] == second_draft["id"]
-    assert 3 <= len(preview["xhs"]["images"]) <= 5
+    assert 5 <= len(preview["xhs"]["images"]) <= 6
     assert "出门前的准备清单" in preview["wechat"]["article_html"]
 
     for image_asset in preview["xhs"]["images"]:
@@ -73,7 +73,7 @@ async def test_http_to_postgres_worker_graph_and_manual_exports(client, runtime)
         archive_response = await client.get(body["download_url"])
         archive = zipfile.ZipFile(io.BytesIO(archive_response.content))
         if publication["channel"] == "xhs":
-            assert len([name for name in archive.namelist() if name.endswith(".png")]) == 4
+            assert len([name for name in archive.namelist() if name.endswith(".png")]) == len(preview["xhs"]["images"])
             assert "caption.txt" in archive.namelist()
         else:
             article = archive.read("article.html").decode("utf-8")

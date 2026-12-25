@@ -94,9 +94,11 @@ async def health(request: Request):
         模拟模式返回内存模式标识，正式模式执行一次数据库查询后返回连接状态。
     """
     if getattr(request.app.state, "mock_mode", False):
-        model = request.app.state.runtime.llm
-        return {"status": "ok", "database": "mock", "llm": getattr(model, "model", "local"), "publisher": "test"}
-    await request.app.state.runtime.db.fetch_one("SELECT 1 AS ok")
+        runtime = request.app.state.runtime
+        return {"status": "ok", "database": "mock", "llm": getattr(runtime.llm, "model", "local"),
+                "image_model": runtime.renderer.image_model, "publisher": "test"}
     runtime = request.app.state.runtime
+    await runtime.db.fetch_one("SELECT 1 AS ok")
     return {"status": "ok", "database": "postgresql", "llm": getattr(runtime.llm, "model", "local"),
+            "image_model": runtime.services.xhs.renderer.image_model,
             "publisher": runtime.settings.publisher_provider}
