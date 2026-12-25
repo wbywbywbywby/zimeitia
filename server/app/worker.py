@@ -7,8 +7,50 @@ Worker 轮询 PostgreSQL 的 jobs 表。工作流任务负责开始、恢复和�
 
 import argparse
 import asyncio
+import logging
 
 from app.bootstrap import create_runtime
+
+
+logger = logging.getLogger(__name__)
+
+
+class LeaseLostError(RuntimeError):
+    """Raised when this Worker no longer owns its claimed job generation."""
+
+
+async def _run_job(runtime, job) -> None:
+    if job["job_type"] == "workflow":
+        project = await runtime.db.fetch_one("SELECT brief FROM projects WHERE id = %s", (job["project_id"],))
+        payload = job["payload"]
+        if payload["action"] == "start":
+            await runtime.runner.start(job["project_id"], job["thread_id"], project["brief"])
+        elif payload["action"] == "restart_preview":
+            await runtime.runner.restart_preview(job["project_id"], job["thread_id"], payload["release_id"])
+        else:
+            await runtime.runner.resume(job["project_id"], job["thread_id"], payload["decision"])
+    elif job["job_type"] == "publication":
+        await runtime.services.publishing.execute(job["payload"]["publication_id"])
+    else:
+        raise ValueError(f"Unknown job type: {job['job_type']}")
+
+
+async def _renew_while_running(runtime, job, stop: asyncio.Event) -> None:
+    interval = runtime.jobs.lease_seconds / 3
+    while not stop.is_set():
+        try:
+            await asyncio.wait_for(stop.wait(), timeout=interval)
+            return
+        except TimeoutError:
+            pass
+        try:
+            renewed = await runtime.jobs.renew(job)
+        except Exception:
+            logger.exception("job lease renewal failed for job %s attempt %s", job["id"], job["attempts"])
+            raise LeaseLostError(f"无法续租任务 {job['id']}") from None
+        if not renewed:
+            logger.error("job lease ownership lost for job %s attempt %s", job["id"], job["attempts"])
+            raise LeaseLostError(f"任务 {job['id']} 已由其他 Worker 重新领取")
 
 
 async def execute_claimed_job(runtime, job, *, raise_on_failure: bool = True) -> bool:
@@ -25,43 +67,47 @@ async def execute_claimed_job(runtime, job, *, raise_on_failure: bool = True) ->
     Returns:
         已处理该次领取返回 True，领取记录过期则返回 False。任务失败且要求抛错时传播原异常。
     """
-    failure = None
-    async with runtime.db.transaction() as conn:
-        # 领取记录中的尝试次数也要匹配，过期 Worker 就不能再执行这条任务。
-        cursor = await conn.execute(
-            "SELECT id FROM jobs WHERE id = %s AND attempts = %s AND status = 'running' FOR UPDATE",
-            (job["id"], job["attempts"]),
+    if not await runtime.jobs.owns(job):
+        return False
+
+    stop_heartbeat = asyncio.Event()
+    work_task = asyncio.create_task(_run_job(runtime, job))
+    heartbeat_task = asyncio.create_task(_renew_while_running(runtime, job, stop_heartbeat))
+    try:
+        done, _ = await asyncio.wait(
+            {work_task, heartbeat_task}, return_when=asyncio.FIRST_COMPLETED
         )
-        if not await cursor.fetchone():
+        if heartbeat_task in done:
+            await heartbeat_task
             return False
-        if job["thread_id"]:
-            # 同一工作流一次只让一个 Worker 操作，避免状态被两份进程同时改写。
-            await conn.execute("SELECT pg_advisory_xact_lock(1, hashtext(%s))", (job["thread_id"],))
-        try:
-            if job["job_type"] == "workflow":
-                project = await runtime.db.fetch_one("SELECT brief FROM projects WHERE id = %s", (job["project_id"],))
-                payload = job["payload"]
-                if payload["action"] == "start":
-                    await runtime.runner.start(job["project_id"], job["thread_id"], project["brief"])
-                elif payload["action"] == "restart_preview":
-                    await runtime.runner.restart_preview(job["project_id"], job["thread_id"], payload["release_id"])
-                else:
-                    await runtime.runner.resume(job["project_id"], job["thread_id"], payload["decision"])
-            elif job["job_type"] == "publication":
-                await runtime.services.publishing.execute(job["payload"]["publication_id"])
-            else:
-                raise ValueError(f"Unknown job type: {job['job_type']}")
-            await runtime.jobs.complete(job["id"], conn=conn)
-            print(f"completed {job['job_type']} job {job['id']}", flush=True)
-        except Exception as exc:
-            await runtime.jobs.fail(job, str(exc), conn=conn)
-            print(f"job {job['id']} failed: {exc}", flush=True)
-            if raise_on_failure:
-                failure = exc
-    # 在事务提交后再向外抛错，确保失败状态或重试安排已经保存。
-    if failure is not None:
-        raise failure
-    return True
+
+        await work_task
+        if not await runtime.jobs.complete(job):
+            logger.warning("job completion rejected for stale claim %s attempt %s", job["id"], job["attempts"])
+            return False
+        print(f"completed {job['job_type']} job {job['id']}", flush=True)
+        return True
+    except LeaseLostError:
+        if not work_task.done():
+            work_task.cancel()
+            await asyncio.gather(work_task, return_exceptions=True)
+        return False
+    except Exception as exc:
+        updated = await runtime.jobs.fail(job, str(exc))
+        if not updated:
+            logger.warning("failure update rejected for stale claim %s attempt %s", job["id"], job["attempts"])
+            return False
+        print(f"job {job['id']} failed: {exc}", flush=True)
+        if raise_on_failure:
+            raise
+        return True
+    finally:
+        stop_heartbeat.set()
+        if not heartbeat_task.done():
+            heartbeat_task.cancel()
+        if not work_task.done():
+            work_task.cancel()
+        await asyncio.gather(heartbeat_task, work_task, return_exceptions=True)
 
 
 async def run_worker(*, once: bool = False, drain: bool = False) -> None:

@@ -19,6 +19,29 @@ from app.config import get_settings
 from app.mock import DEMO_BRIEF
 
 
+def register_mock_ui(app):
+    """Register the operator page and demo helpers on the mock application."""
+    ui_html = (Path(__file__).resolve().parent.parent / "app" / "mock_ui.html").read_text(encoding="utf-8")
+
+    @app.get("/ui", tags=["模拟数据"], summary="本地模拟网页操作台", include_in_schema=False)
+    async def ui():
+        return HTMLResponse(ui_html)
+
+    @app.get("/", include_in_schema=False)
+    async def root():
+        return RedirectResponse("/ui")
+
+    @app.get("/demo", tags=["模拟数据"], summary="查看示例项目和当前待办")
+    async def demo():
+        runtime = app.state.runtime
+        project_id = app.state.demo["project_id"]
+        return {
+            "project": await runtime.services.projects.get(project_id),
+            "topics": await runtime.services.topics.list_batches(project_id),
+            "example_request": {"brand_name": "宠物研究所", "brief": DEMO_BRIEF},
+        }
+
+
 def mock_status(port: int, expected: dict) -> str:
     """
     检查指定端口的服务类型和接口分组是否匹配。
@@ -89,25 +112,7 @@ if __name__ == "__main__":
         "persistAuthorization": True,
     }
 
-    ui_html = (Path(__file__).resolve().parent.parent / "app" / "mock_ui.html").read_text(encoding="utf-8")
-
-    @app.get("/ui", tags=["模拟数据"], summary="本地模拟网页操作台", include_in_schema=False)
-    async def ui():
-        return HTMLResponse(ui_html)
-
-    @app.get("/", include_in_schema=False)
-    async def root():
-        return RedirectResponse("/ui")
-
-    @app.get("/demo", tags=["模拟数据"], summary="查看示例项目和当前待办")
-    async def demo():
-        runtime = app.state.runtime
-        project_id = app.state.demo["project_id"]
-        return {
-            "project": await runtime.services.projects.get(project_id),
-            "topics": await runtime.services.topics.list_batches(project_id),
-            "example_request": {"brand_name": "宠物研究所", "brief": DEMO_BRIEF},
-        }
+    register_mock_ui(app)
 
     # 仅修改本地模拟的 Swagger 分组标题，保留正式服务的接口标签。
     filenames = {

@@ -6,7 +6,9 @@ import httpx
 import pytest
 
 from app.config import Settings
+from app.core.channels.xiaohongshu.planning import local_plan
 from app.core.errors import DomainError
+from app.core.prompts.xiaohongshu import PLAN_XHS
 from app.infrastructure.models import LocalLLM, build_llm
 from app.mock import DEMO_BRIEF, MockRuntime
 
@@ -22,6 +24,7 @@ async def test_mock_text_flow_with_deepseek(monkeypatch):
                         LLM_MODEL="deepseek-flash", LLM_API_KEY="test-only", DASHSCOPE_API_KEY="")
     monkeypatch.setattr("app.mock.get_settings", lambda: settings)
     requests = []
+    tasks = []
 
     def respond(request):
         assert request.url == "https://api.deepseek.com/chat/completions"
@@ -31,10 +34,14 @@ async def test_mock_text_flow_with_deepseek(monkeypatch):
         assert payload["temperature"] == 0
         assert payload["thinking"] == {"type": "disabled"}
         assert payload["response_format"] == {"type": "json_object"}
-        data = json.loads(payload["messages"][1]["content"])["input"]
+        envelope = json.loads(payload["messages"][1]["content"])
+        data = envelope["input"]
         requests.append(data)
+        tasks.append(envelope["task"])
         if "batch_no" in data:
             result = {"topics": [{"title": f"候选题{i}", "angle": "出行", "reason": "实用"} for i in range(3)]}
+        elif "视觉简报" in json.loads(payload["messages"][1]["content"])["task"] or "visual_brief" in json.loads(payload["messages"][1]["content"])["task"]:
+            result = local_plan(data["brief"], data["manuscript"])
         else:
             assert "普通养宠稿" in json.loads(payload["messages"][1]["content"])["task"]
             result = {"title": "猫咪出行", "body": "# 猫咪出行\n\n## 准备\n\n带上软垫。\n\n## 途中\n\n保持平稳。建议咨询专业人士。本文仅供参考。",
@@ -78,10 +85,63 @@ async def test_mock_text_flow_with_deepseek(monkeypatch):
         assert len(requests) == 3 and requests[-1]["feedback"] == "精简正文"
         assert requests[-1]["parent"]["body"] == draft["body"]
         assert "check_result" not in requests[-1]["parent"]
-        await runtime.llm.plan_xhs(DEMO_BRIEF, draft)
-        assert len(requests) == 3
+        plan = await runtime.llm.plan_xhs(DEMO_BRIEF, draft)
+        assert plan["planning_source"] == "deepseek"
+        assert len(requests) == 4
+        assert tasks[-1] == PLAN_XHS
     finally:
         await runtime.close()
+
+
+def make_deepseek_model():
+    return build_llm(Settings(LLM_PROVIDER="auto", LLM_BASE_URL="https://api.deepseek.com",
+                             LLM_MODEL="deepseek-flash", LLM_API_KEY="test-only"))
+
+
+@pytest.mark.asyncio
+async def test_deepseek_repairs_invalid_card_plan_once(monkeypatch):
+    model = make_deepseek_model()
+    manuscript = {"title": "猫咪出行", "body": "# 猫咪出行\n\n## 准备\n\n带上软垫。\n\n## 途中\n\n保持平稳。", "claims": []}
+    valid = await LocalLLM().plan_xhs({"species": "猫"}, manuscript)
+    invalid = {**valid, "cards": [*valid["cards"]]}
+    invalid["cards"][1] = {**invalid["cards"][1], "source_excerpt": "不在稿件中的句子"}
+    calls = []
+
+    async def generate(task, payload):
+        calls.append((task, payload))
+        return invalid if len(calls) == 1 else valid
+
+    monkeypatch.setattr(model, "_generate_json", generate)
+    result = await model.plan_xhs({"species": "猫"}, manuscript)
+    try:
+        assert len(calls) == 2
+        assert calls[0][0] == PLAN_XHS
+        assert calls[1][1]["failed_pages"] == [2]
+        assert "source_excerpt" in calls[1][1]["failure_reasons"]["2"][0]
+        assert result["planning_source"] == "deepseek_repaired"
+    finally:
+        await model.close()
+
+
+@pytest.mark.asyncio
+async def test_deepseek_falls_back_after_one_failed_repair(monkeypatch):
+    model = make_deepseek_model()
+    manuscript = {"title": "猫咪出行", "body": "# 猫咪出行\n\n## 准备\n\n带上软垫。\n\n## 途中\n\n保持平稳。", "claims": []}
+    invalid = {"title": "坏计划", "caption": "没有问题", "tags": [], "cards": []}
+    calls = []
+
+    async def generate(task, payload):
+        calls.append(task)
+        return invalid
+
+    monkeypatch.setattr(model, "_generate_json", generate)
+    result = await model.plan_xhs({"species": "猫"}, manuscript)
+    try:
+        assert len(calls) == 2
+        assert result["planning_source"] == "local_fallback"
+        assert 5 <= len(result["cards"]) <= 6
+    finally:
+        await model.close()
 
 
 @pytest.mark.asyncio

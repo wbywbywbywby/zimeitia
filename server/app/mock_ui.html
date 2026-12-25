@@ -16,6 +16,7 @@
   h1{font-size:22px;margin:0 0 4px}
   .sub{color:var(--muted);font-size:14px;margin:0}
   .sub a{color:var(--accent)}
+  .runtime-info{color:var(--muted);font-size:13px;margin:6px 0 0}
   main{padding:20px}
   .card{background:var(--card);border:1px solid var(--line);border-radius:14px;
         padding:20px;margin-bottom:18px;box-shadow:0 1px 3px rgba(60,45,30,.05)}
@@ -65,6 +66,14 @@
   a.dl{display:inline-block;background:var(--ok);color:#fff;text-decoration:none;
        padding:10px 20px;border-radius:9px;font-weight:600}
   .hidden{display:none}
+  .claim{border:1px solid #ecc9c2;background:#fdf4f1;border-radius:10px;
+         padding:10px 14px;margin:8px 0;font-size:14px}
+  .supplement{border:1px solid var(--line);border-radius:12px;padding:16px;
+              margin:16px 0;background:#fffdf9}
+  .supplement h3{margin:0 0 6px;font-size:16px}
+  .check{display:flex;gap:8px;align-items:flex-start;margin-top:14px;
+         font-size:14px;color:var(--ink)}
+  .check input{width:auto;margin-top:5px}
 </style>
 </head>
 <body>
@@ -72,6 +81,7 @@
   <h1>宠物自媒体运营系统 · 本地模拟操作台</h1>
   <p class="sub">本地模拟模式：数据只存在内存里，重启服务后清空；不会真的发布到小红书或公众号。
   接口调试页在 <a href="/docs" target="_blank">/docs</a>。</p>
+  <p class="runtime-info" id="runtime-info">正在读取健康状态与模型配置…</p>
 </div></header>
 <main>
   <div class="error" id="error"></div>
@@ -113,6 +123,12 @@
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c =>
   ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+
+api("/health").then(status => {
+  $("runtime-info").textContent = `服务状态：${status.status} · 文字模型：${status.llm} · 配图模型：${status.image_model}`;
+}).catch(() => {
+  $("runtime-info").textContent = "健康状态暂不可用";
+});
 
 let projectId = sessionStorage.getItem("mock_project_id") || null;
 let pollTimer = null;
@@ -276,24 +292,63 @@ async function renderDraft(p, pending){
   if (!draft){ $("stage").innerHTML = "<p>稿件还没生成好，稍等一下…</p>"; renderedTaskId = null; return; }
   const check = draft.check_result || {};
   const allowed = pending.allowed_actions || [];
-  const claims = new Map((draft.claims || []).map(claim => [claim.id, claim.text]));
-  const issues = (check.issues || []).map(i => {
-    const quote = claims.get(i.claim_id);
-    return `<p class="issue">核查问题：${esc(i.message || i.code || "")}
-      ${quote ? `<br>原句：${esc(quote)}` : ""}</p>`;
+  const issueList = check.issues || [];
+  const claimsById = {};
+  (draft.claims || []).forEach(c => { claimsById[c.id] = c; });
+  const blockedIds = [...new Set(issueList.map(i => i.claim_id).filter(Boolean))];
+  const issues = issueList.map(i => {
+    const claim = claimsById[i.claim_id];
+    const text = claim && claim.text ? claim.text : (i.message || i.code || "");
+    return `<div class="claim">被拦截的主张：${esc(text)}<br>
+      <span class="hint">核查问题：${esc(i.message || i.code || "")}</span></div>`;
   }).join("");
+  const species = (p.brief && p.brief.species) || "猫";
+  const supplementForm = (!check.passed && allowed.includes("supplement")) ? `
+    <div class="supplement">
+      <h3>补充兽医依据</h3>
+      <p class="hint">下面这份资料会同时关联上面所有被拦截的主张。填好后提交，
+        系统会重新核查，通过后就能批准了。</p>
+      <div class="grid">
+        <div><label for="sup-title">资料标题（必填）</label>
+          <input id="sup-title" placeholder="例如：猫咪疫苗接种指南"></div>
+        <div><label for="sup-url">资料链接（可选）</label>
+          <input id="sup-url" placeholder="https://…"></div>
+        <div><label for="sup-type">资料类型</label>
+          <select id="sup-type">
+            <option value="veterinary_guideline">兽医指南</option>
+            <option value="veterinary_institution">兽医机构</option>
+            <option value="peer_reviewed">同行评审</option>
+          </select></div>
+        <div><label for="sup-date">发布 / 修订日期（必填）</label>
+          <input id="sup-date" type="date"></div>
+        <div><label for="sup-species">适用物种（必填）</label>
+          <input id="sup-species" value="${esc(species)}"></div>
+        <div><label for="sup-locator">原文位置（必填）</label>
+          <input id="sup-locator" placeholder="例如：第 3 章 / 表 2 / 第 12 页"></div>
+      </div>
+      <label for="sup-excerpt">支持主张的原文摘录（必填）</label>
+      <textarea id="sup-excerpt" placeholder="把资料里支持上面主张的原句抄到这里"></textarea>
+      <label for="sup-scope">适用范围（必填）</label>
+      <input id="sup-scope" placeholder="例如：适用于成年家猫的常规疫苗接种">
+      <label class="check"><input type="checkbox" id="sup-verified">
+        <span>我已核对原始资料。只有真的打开原文核对过，才勾选这一项；
+        不勾选的话资料会被记为未核验，提交后仍然无法通过核查。</span></label>
+      <div class="row"><button id="supplement-btn">提交补充依据，重新核查</button></div>
+    </div>` : "";
   $("stage").innerHTML = `
     <h2>${esc(draft.title)} <span class="badge ${check.passed ? "ok" : "bad"}">
       ${check.passed ? "核查通过" : "核查未通过"}</span></h2>
     ${issues}
-    ${check.passed ? "" : `<p class="hint">核查未通过时不能批准。可以退回改稿，或到
-      <a href="/docs" target="_blank">/docs</a> 补充兽医依据（supplement）。</p>`}
+    ${check.passed ? "" : `<p class="hint">核查未通过时不能批准。你可以补充兽医依据，
+      也可以用下面的快捷按钮退回改稿、删掉诊疗表述，绕开补证。</p>`}
+    ${supplementForm}
     <div class="draft">${esc(draft.body)}</div>
     <label for="feedback">退回修改意见（退回时必填）</label>
     <textarea id="feedback" placeholder="例如：补充出门前的准备清单"></textarea>
     <div class="row">
       ${allowed.includes("approve") ? `<button id="approve-btn">批准，制作双渠道成品</button>` : ""}
       <button id="revise-btn" class="ghost">退回改稿</button>
+      ${check.passed ? "" : `<button id="strip-medical-btn" class="ghost">退回并删除诊疗表述</button>`}
     </div>`;
   const submit = action => act(async () => {
     const feedback = $("feedback").value.trim();
@@ -308,6 +363,47 @@ async function renderDraft(p, pending){
   });
   const ab = $("approve-btn"); if (ab) ab.onclick = () => submit("approve");
   $("revise-btn").onclick = () => submit("revise");
+  const stripBtn = $("strip-medical-btn");
+  if (stripBtn) stripBtn.onclick = () => {
+    $("feedback").value = "删除所有涉及疾病诊断、治疗、用药、疫苗、驱虫等诊疗主张，" +
+      "改成一般照护建议；如需提及就医，只写「请咨询兽医」，不要给出具体诊疗结论。";
+    submit("revise");
+  };
+  const supBtn = $("supplement-btn");
+  if (supBtn) supBtn.onclick = () => act(async () => {
+    const title = $("sup-title").value.trim();
+    const url = $("sup-url").value.trim();
+    const publishedAt = $("sup-date").value;
+    const excerpt = $("sup-excerpt").value.trim();
+    const locator = $("sup-locator").value.trim();
+    const scope = $("sup-scope").value.trim();
+    const speciesText = $("sup-species").value.trim();
+    if (!title || !publishedAt || !excerpt || !locator || !scope || !speciesText){
+      showError("补证表单有必填项没填：资料标题、发布日期、原文摘录、原文位置、适用物种、适用范围都要填。");
+      return;
+    }
+    if (!$("sup-verified").checked){
+      showError("还没勾选「我已核对原始资料」。未核验的资料提交后仍然无法通过核查，" +
+                "请先打开原文核对，确认无误后再勾选提交。");
+      return;
+    }
+    if (!blockedIds.length){ showError("没有找到被拦截的主张，请刷新页面后重试。"); return; }
+    const source = {
+      title, url: url || null, source_type: $("sup-type").value,
+      published_at: publishedAt, excerpt, locator,
+      applicable_species: speciesText.split(/[、,，/]/).map(x => x.trim()).filter(Boolean),
+      verified: true, verification_note: null
+    };
+    await api(`/api/v1/projects/${projectId}/drafts/${pending.id}/decision`, {
+      method:"POST",
+      body: JSON.stringify({
+        action: "supplement", draft_version_id: draft.id,
+        source_set_id: draft.source_set_id, feedback: null,
+        sources: blockedIds.map(claimId => ({claim_id: claimId, source, locator, scope}))
+      })
+    });
+    renderedTaskId = null; poll();
+  });
 }
 
 function renderRetry(p, pending){

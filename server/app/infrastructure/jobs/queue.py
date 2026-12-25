@@ -57,17 +57,39 @@ class JobQueue:
             )
             return await cursor.fetchone()
 
-    async def complete(self, job_id: str, *, conn=None) -> None:
+    async def owns(self, job: dict[str, Any]) -> bool:
+        """Check the fencing generation without holding a transaction during work."""
+        row = await self.db.fetch_one(
+            "SELECT id FROM jobs WHERE id = %s AND attempts = %s AND status = 'running'",
+            (job["id"], job["attempts"]),
+        )
+        return row is not None
+
+    async def renew(self, job: dict[str, Any]) -> bool:
+        """Renew only the active claim generation. Attempts is its monotonic fencing token."""
+        changed = await self.db.execute(
+            "UPDATE jobs SET locked_at = now(), updated_at = now() "
+            "WHERE id = %s AND attempts = %s AND status = 'running'",
+            (job["id"], job["attempts"]),
+        )
+        return changed == 1
+
+    async def complete(self, job: dict[str, Any], *, conn=None) -> bool:
         """
         标记任务成功并释放租约。
 
         Args:
-            job_id: 后台任务编号。
+            job: 当前领取记录，attempts 用于拒绝旧 Worker。
             conn: 可选的当前执行事务连接，省略时通过数据库对象更新。
         """
-        await (conn or self.db).execute("UPDATE jobs SET status = 'succeeded', locked_at = NULL, updated_at = now() WHERE id = %s", (job_id,))
+        changed = await (conn or self.db).execute(
+            "UPDATE jobs SET status = 'succeeded', locked_at = NULL, updated_at = now() "
+            "WHERE id = %s AND attempts = %s AND status = 'running'",
+            (job["id"], job["attempts"]),
+        )
+        return changed == 1
 
-    async def fail(self, job: dict[str, Any], error: str, *, conn=None) -> None:
+    async def fail(self, job: dict[str, Any], error: str, *, conn=None) -> bool:
         """
         保存错误信息。未达上限时延迟重试，等待时间随尝试次数增加，最多 30 秒。
 
@@ -78,7 +100,10 @@ class JobQueue:
         """
         retry = job["attempts"] < job["max_attempts"]
         # 失败后稍等再试，等待时间逐步变长，避免故障时不停撞同一个服务。
-        await (conn or self.db).execute(
-            "UPDATE jobs SET status = %s, run_at = %s, locked_at = NULL, last_error = %s, updated_at = now() WHERE id = %s",
-            ("queued" if retry else "failed", utcnow() + timedelta(seconds=min(30, 2 ** job["attempts"])), error, job["id"]),
+        changed = await (conn or self.db).execute(
+            "UPDATE jobs SET status = %s, run_at = %s, locked_at = NULL, last_error = %s, updated_at = now() "
+            "WHERE id = %s AND attempts = %s AND status = 'running'",
+            ("queued" if retry else "failed", utcnow() + timedelta(seconds=min(30, 2 ** job["attempts"])),
+             error, job["id"], job["attempts"]),
         )
+        return changed == 1

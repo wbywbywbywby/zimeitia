@@ -349,24 +349,49 @@ class OpenAICompatibleLLM:
         Returns:
             包含卡片、文案和标签的模型响应。
         """
-        if self.deepseek:
-            # 按已审正文规划每页文字，配图由卡片渲染器单独生成。
-            return await LocalLLM().plan_xhs(brief, manuscript)
-        plan = await self._generate_json(PLAN_XHS, {"brief": brief, "manuscript": manuscript})
-        if not isinstance(plan.get("cards"), list) or not all(isinstance(card, dict) for card in plan["cards"]):
-            raise DomainError("llm_invalid_xhs_plan", "文字模型返回的卡片结构不完整", status_code=502)
-        # 缺少画面描述等单页错误交给渠道服务定位和局部重试。
-        plan.setdefault("title", "")
-        plan.setdefault("caption", "")
-        plan.setdefault("tags", [])
-        from app.core.channels.xiaohongshu.planning import needs_health_notice
+        from app.core.channels.xiaohongshu.planning import plan_failure_reasons, validate_plan
 
-        if not needs_health_notice(manuscript, brief):
-            for item in [plan, *plan.get("cards", [])]:
-                for field in ("title", "caption", "text"):
-                    if isinstance(item.get(field), str):
-                        item[field] = strip_generic_advice(item[field])
-        return plan
+        def normalize(plan: Any) -> dict[str, Any]:
+            if not isinstance(plan, dict):
+                return {}
+            plan.setdefault("title", "")
+            plan.setdefault("caption", "")
+            plan.setdefault("tags", [])
+            if not isinstance(plan.get("cards"), list):
+                plan["cards"] = []
+            from app.core.channels.xiaohongshu.planning import needs_health_notice
+
+            if not needs_health_notice(manuscript, brief):
+                for item in [plan, *plan["cards"]]:
+                    if isinstance(item, dict):
+                        for field in ("title", "caption", "text"):
+                            if isinstance(item.get(field), str):
+                                item[field] = strip_generic_advice(item[field])
+            return plan
+
+        source = "deepseek" if self.deepseek else self.model
+        plan = normalize(await self._generate_json(PLAN_XHS, {"brief": brief, "manuscript": manuscript}))
+        failed_pages = validate_plan(plan, manuscript, brief)
+        if not failed_pages:
+            return {**plan, "planning_source": source}
+
+        reasons = plan_failure_reasons(plan, manuscript, brief, failed_pages)
+        repair_task = (
+            PLAN_XHS + " 上一版未通过校验，请只修复指定问题并返回完整的新 JSON 计划。"
+            "不能更改已审稿件事实，source_excerpt 必须继续逐字摘自正文。"
+        )
+        repaired = normalize(await self._generate_json(repair_task, {
+            "brief": brief,
+            "manuscript": manuscript,
+            "invalid_plan": plan,
+            "failed_pages": sorted(failed_pages),
+            "failure_reasons": reasons,
+        }))
+        if not validate_plan(repaired, manuscript, brief):
+            return {**repaired, "planning_source": f"{source}_repaired"}
+
+        fallback = await LocalLLM().plan_xhs(brief, manuscript)
+        return {**fallback, "planning_source": "local_fallback"}
 
 
 def build_llm(settings: Settings) -> LocalLLM | OpenAICompatibleLLM:
