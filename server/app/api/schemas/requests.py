@@ -1,3 +1,10 @@
+"""
+HTTP 请求及操作回执模型。
+
+Pydantic 在调用接口前检查字段类型、必填项和允许值。
+项目归属、待办时效和版本一致性由具体业务服务检查。
+"""
+
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -35,6 +42,7 @@ class ProjectCreate(InputModel):
     brief: BriefInput
 
 
+# 创建成功只表示任务已入队。project_id 查创作进度，job_id 查一次后台执行。
 class ProjectCreated(InputModel):
     brand_id: str
     project_id: str
@@ -56,6 +64,7 @@ class SupplementInput(InputModel):
     scope: str = Field(min_length=1, description="该证据支持主张的适用范围")
 
 
+# 三个动作共用版本字段。退稿需说明修改意见，补证需绑定材料与主张。
 class DraftDecision(InputModel):
     action: Literal["approve", "revise", "supplement"]
     draft_version_id: str
@@ -69,6 +78,7 @@ class RetryDecision(InputModel):
     approved_version_id: str
 
 
+# 预览时核对两份成品编号。自动发布还需明确确认并提供目标账号。
 class ReleaseDecision(InputModel):
     action: Literal["manual", "auto"]
     release_id: str
@@ -87,10 +97,9 @@ class ReplanInput(InputModel):
     reason: str = Field(min_length=1, description="成品或目标账号变化的原因")
 
 
+# 重复提交同一决定时，duplicate 标记为真，调用方可继续使用原任务编号。
 class DecisionAccepted(InputModel):
     decision_id: str
     job_id: str | None
     duplicate: bool
     status: str
-"""定义客户端提交的数据形状，并在进入业务逻辑前检查格式。"""
-

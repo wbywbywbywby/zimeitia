@@ -1,3 +1,10 @@
+"""
+FastAPI 请求依赖。
+
+根据运行环境配置识别操作人，检查品牌访问范围，并向接口提供业务服务。
+对资料标记为已核验的请求还要检查操作人角色。
+"""
+
 from dataclasses import dataclass
 from secrets import compare_digest
 from typing import Annotated
@@ -32,7 +39,20 @@ async def current_operator(
     x_operator_id: Annotated[str | None, Header(description="个人密钥对应的操作人编号")] = None,
     x_api_key: Annotated[str | None, Header()] = None,
 ) -> Operator:
-    """验证请求密钥，并确定操作者身份和角色。"""
+    """
+    从请求头读取身份信息。
+
+    优先使用个人凭据，其次使用共享密钥。本机回环地址在测试发布模式下可使用开发身份。
+    限定品牌的操作人还需要通过路径资源的归属检查。
+
+    Args:
+        request: 当前 FastAPI 请求。
+        x_operator_id: 个人凭据模式下的操作人编号。
+        x_api_key: 与身份匹配的个人密钥或共享服务密钥。
+
+    Returns:
+        包含操作人编号、角色和品牌范围的 Operator。
+    """
     settings = request.app.state.runtime.settings
     key = (x_api_key or "").encode()
     if settings.operator_keys:
@@ -66,8 +86,12 @@ async def current_operator(
 
 
 def check_verified_sources(operator: Operator, sources) -> None:
-    """检查当前品牌是否已有可供核验的兽医资料。"""
+    """
+    检查操作人是否有权将资料标记为已核验。普通运营角色提交此类标记时返回 403。
+
+    Args:
+        operator: 由身份依赖解析出的操作人及权限。
+        sources: 请求中携带的来源资料。
+    """
     if operator.role == "operator" and any(source.verified for source in sources):
         raise DomainError("forbidden", "核验资料需要 veterinary 或 admin 权限", status_code=403)
-"""为 API 请求准备业务服务，并校验操作者身份与品牌权限。"""
-

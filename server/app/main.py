@@ -1,3 +1,10 @@
+"""
+FastAPI 应用入口。
+
+正式入口使用 PostgreSQL，模拟入口由 scripts/run_mock.py 设置 mock_mode。
+两种模式共用业务路由和错误响应。
+"""
+
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
@@ -11,7 +18,18 @@ from app.core.errors import DomainError
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """在服务启动时连接依赖，并在退出时统一关闭。"""
+    """
+    管理应用生命周期。
+
+    启动时创建运行环境，模拟模式还会生成示例项目并等待首批选题就绪。
+    关闭时调用运行环境的 close()，释放该模式拥有的资源。
+
+    Args:
+        app: 当前 FastAPI 应用实例。
+
+    Returns:
+        异步上下文管理器在 yield 处交出控制权，让 FastAPI 开始接收请求。
+    """
     if getattr(app.state, "mock_mode", False):
         from app.mock import DEMO_BRIEF, MockRuntime
         runtime = MockRuntime()
@@ -22,6 +40,7 @@ async def lifespan(app: FastAPI):
             raise RuntimeError("模拟项目初始化失败，请查看上方日志")
     else:
         runtime = await create_runtime()
+    # 把本进程的资源交给请求依赖读取。退出时由 finally 统一清理。
     app.state.runtime = runtime
     try:
         yield
@@ -41,6 +60,7 @@ app = FastAPI(
     },
     lifespan=lifespan,
 )
+# 业务路由统一使用 /api/v1 前缀，健康检查单独保留在 /health。
 app.include_router(projects.router, prefix="/api/v1")
 app.include_router(decisions.router, prefix="/api/v1")
 app.include_router(publications.router, prefix="/api/v1")
@@ -48,17 +68,31 @@ app.include_router(publications.router, prefix="/api/v1")
 
 @app.exception_handler(DomainError)
 async def domain_error_handler(request: Request, exc: DomainError):
-    """把业务错误转换成稳定的 HTTP 错误响应。"""
+    """
+    把业务异常转换为 HTTP 响应。
+
+    Args:
+        request: 当前 FastAPI 请求。
+        exc: 要转换为 HTTP 响应的业务异常。
+
+    Returns:
+        带错误码、说明和详情的 JSON 响应。
+    """
     return JSONResponse(status_code=exc.status_code, content={"error": {"code": exc.code, "message": exc.message, "details": exc.details}})
 
 
 @app.get("/health", tags=["系统"], summary="检查 API 及当前数据模式")
 async def health(request: Request):
-    """返回服务存活状态。"""
+    """
+    检查应用当前使用的数据模式。
+
+    Args:
+        request: 当前 FastAPI 请求。
+
+    Returns:
+        模拟模式返回内存模式标识，正式模式执行一次数据库查询后返回连接状态。
+    """
     if getattr(request.app.state, "mock_mode", False):
         return {"status": "ok", "database": "mock", "llm": "local", "publisher": "test"}
     await request.app.state.runtime.db.fetch_one("SELECT 1 AS ok")
     return {"status": "ok", "database": "postgresql", "publisher": request.app.state.runtime.settings.publisher_provider}
-
-"""启动 FastAPI 服务，并把业务路由和基础设施接到一起。"""
-

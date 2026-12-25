@@ -1,3 +1,10 @@
+"""
+数据库迁移入口。
+
+从 server/ 执行 python -m app.migrate。业务表由 migrations/ 下的 SQL 管理，
+LangGraph 检查点表由运行环境初始化。
+"""
+
 import asyncio
 from pathlib import Path
 
@@ -8,7 +15,11 @@ from app.config import get_settings
 
 
 async def migrate() -> None:
-    """按顺序执行 SQL 迁移并初始化工作流保存区。"""
+    """
+    按文件名顺序执行尚未登记的 SQL 迁移，再检查工作流存储。
+
+    每份脚本与对应版本记录一起提交，重复运行时跳过已登记的版本。
+    """
     settings = get_settings()
     migration_dir = Path(__file__).resolve().parent.parent / "migrations"
     async with await psycopg.AsyncConnection.connect(settings.database_dsn) as conn:
@@ -27,6 +38,3 @@ async def migrate() -> None:
 
 if __name__ == "__main__":
     asyncio.run(migrate())
-
-"""执行数据库表结构迁移，并初始化工作流检查点存储。"""
-

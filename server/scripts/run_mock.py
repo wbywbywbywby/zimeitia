@@ -1,4 +1,9 @@
-"""Run the offline demo with one API process and an in-process worker."""
+"""
+本地模拟启动入口。
+
+由 start-mock.bat 调用。在同一个进程中启动 API、模拟工作流和后台任务。
+默认检查 8000 端口，若已有旧版服务或端口被占用则尝试 8001。
+"""
 import argparse
 import threading
 import time
@@ -12,7 +17,16 @@ from app.mock import DEMO_BRIEF
 
 
 def mock_status(port: int, expected: dict) -> str:
-    """Only reuse a running demo when its API groups match the current code."""
+    """
+    检查指定端口的服务类型和接口分组是否匹配。
+
+    Args:
+        port: 本机监听端口。
+        expected: 当前代码生成的接口路径、方法和分组信息。
+
+    Returns:
+        ready 表示可复用，outdated 表示分组已过时，free 表示可尝试启动，occupied 表示端口被占用。
+    """
     try:
         with httpx.Client(base_url=f"http://127.0.0.1:{port}", timeout=1, trust_env=False) as client:
             if client.get("/health").json().get("database") != "mock":
@@ -30,6 +44,13 @@ def mock_status(port: int, expected: dict) -> str:
 
 
 def open_docs(port: int, expected: dict) -> None:
+    """
+    等模拟服务就绪后在默认浏览器打开接口操作页面。
+
+    Args:
+        port: 本机监听端口。
+        expected: 当前代码生成的接口路径、方法和分组信息。
+    """
     for _ in range(60):
         if mock_status(port, expected) == "ready":
             webbrowser.open(f"http://127.0.0.1:{port}/docs")

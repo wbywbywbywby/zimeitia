@@ -1,3 +1,8 @@
+"""
+选题节点。先生成候选批次和待办，再通过 interrupt() 等待运营选择。
+换一批会回到生成节点，选定后才开始准备资料。
+"""
+
 from langgraph.types import interrupt
 
 from app.core.errors import require
@@ -6,12 +11,33 @@ from app.core.state import AgentState
 
 
 async def propose_topics(state: AgentState, services: Services):
-    """生成一批候选选题，并把候选写入工作流状态。"""
+    """
+    根据创作要求生成一批候选选题并登记待办。
+
+    Args:
+        state: 项目要求、候选批次和当前待办等工作流数据。
+        services: 运行环境提供的业务服务集合。模拟模式使用内存实现。
+
+    Returns:
+        候选批次 topic_batch、待办 pending_action 和清空的 selected_topic_id。
+    """
     return await services.topics.propose(state["project_id"], state["brief"])
 
 
 async def choose_topic(state: AgentState, services: Services):
-    """暂停工作流，等待操作者选定一个选题。"""
+    """
+    等待运营选定一题或要求换一批。
+
+    恢复后核对待办编号，选定时再检查题目是否属于当前批次。
+
+    Args:
+        state: 项目要求、候选批次和当前待办等工作流数据。
+        services: 运行环境提供的业务服务集合。模拟模式使用内存实现。
+
+    Returns:
+        选定的题目编号或 None，同时清空当前待办。
+    """
+    # 中断内容提供给调用方。恢复时 interrupt() 的返回值才是人工提交的决定。
     decision = interrupt({"review_task_id": state["pending_action"]["id"], "type": "topic_selection", "batch": state["topic_batch"]})
     require(decision.get("review_task_id") == state["pending_action"]["id"], "stale_review_task", "选题待办已变化")
     if decision["action"] == "regenerate":
@@ -19,6 +45,3 @@ async def choose_topic(state: AgentState, services: Services):
     topic_id = decision["topic_id"]
     await services.topics.get_topic(topic_id, state["topic_batch"]["id"])
     return {"selected_topic_id": topic_id, "pending_action": None}
-
-"""工作流节点：生成候选选题并等待人工选择。"""
-

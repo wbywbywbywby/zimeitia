@@ -1,3 +1,9 @@
+"""
+创作任务接口。
+
+创建项目后返回任务编号。使用项目编号查询待办和各阶段产物，使用后台任务编号查询某次执行状态。
+"""
+
 from app.api.schemas import responses
 from fastapi import APIRouter, Depends
 
@@ -12,7 +18,17 @@ router = APIRouter(tags=["创作任务"], dependencies=[Depends(current_operator
 
 @router.post("/projects", response_model=ProjectCreated, status_code=202, summary="创建创作任务并交给 Worker")
 async def create_project(data: ProjectCreate, operator: Operator = Depends(current_operator), services: Services = Depends(get_services)):
-    """接收项目资料，创建项目并排入后台创作任务。"""
+    """
+    创建创作任务并排入后台队列。
+
+    Args:
+        data: 创作要求以及已有品牌编号或新品牌名称。
+        operator: 由身份依赖解析出的操作人及权限。
+        services: 运行环境提供的业务服务集合。模拟模式使用内存实现。
+
+    Returns:
+        品牌、项目、工作流线程和任务编号。HTTP 202 表示已接收。
+    """
     if operator.brand_ids is not None and data.brand_id not in operator.brand_ids:
         raise DomainError("forbidden", "请选择有权访问的品牌", status_code=403)
     check_verified_sources(operator, data.brief.references)
@@ -22,7 +38,16 @@ async def create_project(data: ProjectCreate, operator: Operator = Depends(curre
 
 @router.get("/projects/{project_id}", summary="查询进度、当前待办和允许操作", response_model=responses.Progress)
 async def project_progress(project_id: str, services: Services = Depends(get_services)):
-    """读取项目状态和当前进行到的步骤。"""
+    """
+    查询当前创作进度和待办。
+
+    Args:
+        project_id: 本次创作任务的编号。
+        services: 运行环境提供的业务服务集合。模拟模式使用内存实现。
+
+    Returns:
+        项目状态、允许操作、最新稿件摘要和成品组合信息。
+    """
     return await services.projects.get(project_id)
 
 
@@ -40,7 +65,17 @@ async def manuscripts(project_id: str, services: Services = Depends(get_services
 
 @router.get("/projects/{project_id}/sources", summary="查询当前或指定资料集、证据关联", response_model=responses.SourceSet)
 async def sources(project_id: str, source_set_id: str | None = None, services: Services = Depends(get_services)):
-    """返回稿件使用的资料和关联关系。"""
+    """
+    查询项目资料及主张证据关联。
+
+    Args:
+        project_id: 本次创作任务的编号。
+        source_set_id: 可选的资料集编号，省略时使用最新稿件关联的资料集。
+        services: 运行环境提供的业务服务集合。模拟模式使用内存实现。
+
+    Returns:
+        指定资料集或最新稿件使用的资料集。没有可用资料集时返回 404。
+    """
     if not source_set_id:
         row = (await services.projects.get(project_id))["latest_manuscript"]
         if not row:
@@ -72,11 +107,17 @@ async def accounts(project_id: str, channel: str | None = None, services: Servic
 
 @router.get("/jobs/{job_id}", summary="查询后台任务状态", response_model=responses.Job)
 async def job(job_id: str, services: Services = Depends(get_services)):
-    """查询后台任务是否完成或失败。"""
+    """
+    查询单次后台执行结果。
+
+    Args:
+        job_id: 后台任务编号。
+        services: 运行环境提供的业务服务集合。模拟模式使用内存实现。
+
+    Returns:
+        任务类型、状态、执行次数及可用的错误信息。
+    """
     row = await services.projects.get_job(job_id)
     if not row:
         raise DomainError("job_not_found", "后台任务不存在", status_code=404)
     return row
-
-"""项目接口，负责创建项目并读取项目当前进度。"""
-

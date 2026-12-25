@@ -1,3 +1,10 @@
+"""
+本地模拟模式。
+
+用一个进程运行 API 和后台任务，使用内存检查点、离线模型、测试发布器及临时文件。
+数据只在当前进程内有效。模拟服务与正式服务共用工作流节点，业务记录保存在字典里。
+"""
+
 import asyncio
 import logging
 from pathlib import Path
@@ -38,8 +45,13 @@ def lookup(records, key):
 
 class MockRunner(WorkflowRunner):
     async def _failed(self, project_id, error):
-        # The in-process worker records the failure on the project and job.
-        """把失败状态写回项目和工作流记录。"""
+        """
+        模拟模式由 process_jobs() 统一记录失败，本方法无需写入数据库。
+
+        Args:
+            project_id: 本次创作任务的编号。
+            error: 本次执行的错误说明。
+        """
         pass
 
 
@@ -47,7 +59,9 @@ class MockRuntime:
     """单进程演示运行器，API 和工作流共用同一份临时记录。"""
 
     def __init__(self):
-        """执行“__init__”这一步业务逻辑。"""
+        """
+        创建模拟环境，准备临时文件目录、内存记录、工作流及后台协程。
+        """
         self.settings = Settings.model_construct(
             operator_keys={}, api_key=None, publisher_provider="test", llm_provider="local"
         )
@@ -56,6 +70,7 @@ class MockRuntime:
         self.llm = LocalLLM()
         self.publisher = TestPublisher()
         self.renderer = CardRenderer(self.settings.font_path)
+        # 每个字典按记录编号索引，项目、稿件和审核记录通过各自的编号关联。
         self.projects = {}
         self.brands = {}
         self.jobs = {}
@@ -69,19 +84,32 @@ class MockRuntime:
         self.publications = {}
         self.assets = {}
         self.services = MockServices(self)
+        # 模拟模式使用内存检查点。服务重启后，旧线程无法继续执行。
         self.runner = MockRunner(build_graph(self.services, InMemorySaver()), None)
         self.queue = asyncio.Queue()
         self.worker = asyncio.create_task(self.process_jobs())
 
     async def close(self):
-        """关闭连接池或外部客户端并释放资源。"""
+        """
+        等待已入队任务结束，停止后台协程并清理临时文件。
+        """
         await self.queue.join()
         self.worker.cancel()
         await asyncio.gather(self.worker, return_exceptions=True)
         self.temp.cleanup()
 
     def enqueue(self, project_id, action, payload=None):
-        """把任务放入模拟任务队列。"""
+        """
+        保存一条模拟任务记录并交给进程内的后台协程。
+
+        Args:
+            project_id: 本次创作任务的编号。
+            action: 本次操作的名称。
+            payload: 启动时为空，恢复时为人工决定，重新预览时为成品组合编号。
+
+        Returns:
+            可供进度查询使用的任务编号。
+        """
         job_id = new_id("job")
         self.jobs[job_id] = dict(id=job_id, project_id=project_id, job_type="workflow",
                                  status="queued", attempts=0, payload={"action": action})
@@ -89,8 +117,14 @@ class MockRuntime:
         return job_id
 
     async def process_jobs(self):
-        """处理模拟队列里的后台任务。"""
+        """
+        持续处理模拟任务。
+
+        每次从内存队列取出一个任务，根据操作类型启动、恢复或重新预览。
+        执行失败时在项目及任务记录中保存错误，最后通知队列本次处理结束。
+        """
         while True:
+            # 队列只传编号和执行参数，项目进度由同一份内存记录提供给 API。
             job_id, payload = await self.queue.get()
             job = self.jobs[job_id]
             project = self.projects[job["project_id"]]
@@ -107,6 +141,7 @@ class MockRuntime:
                 job.update(status="succeeded")
             except Exception as exc:
                 logging.exception("模拟任务执行失败")
+                # 模拟运行没有业务数据库，直接更新内存记录供页面查询。
                 job.update(status="failed", last_error=str(exc))
                 project.update(status="failed", workflow_status="failed", last_error=str(exc))
             finally:
@@ -115,7 +150,12 @@ class MockRuntime:
 
 class MockServices:
     def __init__(self, runtime):
-        """执行“__init__”这一步业务逻辑。"""
+        """
+        装配各模拟服务，与工作流和 API 共用同一套内存记录。
+
+        Args:
+            runtime: 当前进程的运行环境。
+        """
         self.settings = runtime.settings
         self.projects = MockProjects(runtime)
         self.reviews = MockReviews(runtime)
@@ -129,7 +169,12 @@ class MockServices:
 
 class MockService:
     def __init__(self, runtime):
-        """执行“__init__”这一步业务逻辑。"""
+        """
+        保存模拟运行环境，供子类读取和更新共享数据。
+
+        Args:
+            runtime: 当前进程的运行环境。
+        """
         self.data = runtime
 
     def project(self, project_id):
@@ -165,11 +210,27 @@ class MockProjects(MockService):
         return self.project(project_id)
 
     async def get_brand_id(self, project_id):
-        """执行“get_brand_id”这一步业务逻辑。"""
+        """
+        查看创作项目归属的品牌。
+
+        Args:
+            project_id: 本次创作任务的编号。
+
+        Returns:
+            当前项目的品牌编号。
+        """
         return self.project(project_id)["brand_id"]
 
     async def get_job(self, job_id):
-        """执行“get_job”这一步业务逻辑。"""
+        """
+        按编号查询模拟后台任务。
+
+        Args:
+            job_id: 后台任务编号。
+
+        Returns:
+            已保存的任务记录，找不到时返回 None。
+        """
         return self.data.jobs.get(job_id)
 
     async def mark_stage(self, project_id, stage):
@@ -200,7 +261,22 @@ class MockReviews(MockService):
         return task
 
     async def submit(self, project_id, task_id, action, payload, operator_id, validator):
-        """向平台提交内容并返回平台回执。"""
+        """
+        记录人工决定并安排工作流恢复。
+
+        核对当前待办及允许的动作，原样重复提交时返回之前的结果。
+
+        Args:
+            project_id: 本次创作任务的编号。
+            task_id: 待办编号，用来定位这一次人工操作。
+            action: 本次操作的名称。
+            payload: 启动时为空，恢复时为人工决定，重新预览时为成品组合编号。
+            operator_id: 由服务端确认的操作人编号。
+            validator: 当前业务操作的异步校验函数，可省略。
+
+        Returns:
+            决定编号、任务编号、重复标记和接收状态。
+        """
         project = self.project(project_id)
         old = self.data.decisions.get(task_id)
         if old:
@@ -368,12 +444,30 @@ class MockEvidence(MockService):
 
 class MockChannel(MockService):
     def __init__(self, runtime, channel):
-        """执行“__init__”这一步业务逻辑。"""
+        """
+        为指定渠道绑定模拟运行环境。
+
+        Args:
+            runtime: 当前进程的运行环境。
+            channel: 渠道标识，xhs 表示小红书，wechat 表示公众号。
+        """
         super().__init__(runtime)
         self.channel = channel
 
     def asset(self, product, kind, name, content, **extra):
-        """读取模拟文件资产。"""
+        """
+        将生成的文件写入临时目录，按编号登记素材信息。
+
+        Args:
+            product: 当前渠道的成品信息。
+            kind: 素材类型。
+            name: 素材文件名。
+            content: 待保存的文件字节。
+            **extra: 额外的素材字段，例如页码和渲染信息。
+
+        Returns:
+            文件编号、相对路径、校验值、类型及其他元数据。
+        """
         path = f"{product['id']}/{name}"
         checksum = self.data.storage.write_bytes(path, content)
         asset = dict(id=new_id("asset"), project_id=product["project_id"], source_version_id=product["source_version_id"],
@@ -384,7 +478,20 @@ class MockChannel(MockService):
         return asset
 
     async def build(self, project_id, brand_id, brief, approved_version_id, check_result, previous=None):
-        """生成渠道成品。"""
+        """
+        使用本地模型和渲染器生成小红书卡片，或生成公众号排版稿。
+
+        Args:
+            project_id: 本次创作任务的编号。
+            brand_id: 品牌编号。
+            brief: 创作要求，包含栏目、物种、受众、写作要求等信息。
+            approved_version_id: 已批准的稿件版本编号。
+            check_result: 与稿件和资料版本对应的核查结果。
+            previous: 兼容工作流传入的上一次结果，模拟制作时重新生成。
+
+        Returns:
+            本次制作的成品、来源版本和临时文件信息。
+        """
         draft = self.data.drafts[approved_version_id]
         product_id = new_id("xhspkg" if self.channel == "xhs" else "wechatdoc")
         product = dict(id=product_id, project_id=project_id, source_version_id=approved_version_id,
@@ -438,7 +545,15 @@ class MockPublishing(MockService):
         return release, pending
 
     async def preview(self, release_id):
-        """执行“preview”这一步业务逻辑。"""
+        """
+        取出这次预览对应的两种渠道成品，读取公众号 HTML。
+
+        Args:
+            release_id: 预览中两份渠道成品的组合编号。
+
+        Returns:
+            成品组合、卡片数据和完整公众号文章。
+        """
         release = lookup(self.data.releases, release_id)
         xhs = self.data.products[release["xhs_product_id"]]
         wechat = self.data.products[release["wechat_product_id"]]
@@ -473,7 +588,18 @@ class MockPublishing(MockService):
         return plan, decision if plan["mode"] == "auto" else None
 
     async def register(self, project_id, release_id, plan, confirmation):
-        """登记发布记录并创建后台任务。"""
+        """
+        为每个渠道建立模拟发布记录。自动模式直接调用测试发布器。
+
+        Args:
+            project_id: 本次创作任务的编号。
+            release_id: 预览中两份渠道成品的组合编号。
+            plan: 运营已选择的发布方式、渠道和账号。
+            confirmation: 自动发布确认信息，手动模式为空。
+
+        Returns:
+            按渠道索引的发布记录编号。
+        """
         ids = {}
         preview = await self.preview(release_id)
         for channel in plan["channels"]:
@@ -532,11 +658,24 @@ class MockPublishing(MockService):
         return record
 
     async def refresh_receipt(self, publication_id):
-        """刷新平台发布回执。"""
+        """
+        读取模拟发布记录中已有的回执。
+
+        Args:
+            publication_id: 单个渠道的发布记录编号。
+
+        Returns:
+            当前发布记录。
+        """
         return await self.get_publication(publication_id)
 
     async def retry_publication(self, publication_id):
-        """重新排队明确失败的发布任务。"""
+        """
+        检查发布编号。模拟发布不提供失败重试队列，记录存在时返回业务错误。
+
+        Args:
+            publication_id: 单个渠道的发布记录编号。
+        """
         await self.get_publication(publication_id)
         require(False, "publication_retry_not_allowed", "当前模拟任务没有待重试的发布")
 
@@ -548,6 +687,3 @@ class MockPublishing(MockService):
         project.update(status="queued", workflow_status="queued")
         return dict(job_id=self.data.enqueue(project_id, "restart_preview", release_id),
                     release_id=release_id, status="queued")
-"""提供无需外部服务的演示模式，包括模拟数据和本地任务处理。"""
-
-

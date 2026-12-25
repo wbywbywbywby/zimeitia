@@ -1,3 +1,10 @@
+"""
+文本模型接口与两种实现。
+
+LocalLLM 用固定文案和模板完成离线演示。OpenAICompatibleLLM 使用 core/prompts/ 中的提示词，
+向外部模型提交 JSON 请求。两者都提供选题、写稿和小红书卡片规划。
+"""
+
 import json
 import re
 from typing import Any, Protocol
@@ -15,7 +22,16 @@ MEDICAL_WORDS = ("疾病", "诊断", "治疗", "用药", "疫苗", "驱虫", "�
 
 
 def compact_summary(text: str, limit: int = 108) -> str:
-    """Select complete clauses for cards instead of truncating a sentence."""
+    """
+    尽量按完整句子或分句提取摘要。
+
+    Args:
+        text: 待处理的文本。
+        limit: 摘要允许的最大字符数。
+
+    Returns:
+        受长度限制的摘要，无法提取时返回阅读全文的提示。
+    """
 
     plain = re.sub(r"[#>*`\[\]]", "", text).strip()
     clauses = [part.strip() for part in re.split(r"(?<=[。！？；\n])", plain) if part.strip()]
@@ -61,12 +77,22 @@ class LLM(Protocol):
 
 
 class LocalLLM:
-    """Deterministic, offline model for development and repeatable acceptance."""
+    """用于本地演示和重复验收的离线模型。"""
 
     async def generate_topics(
         self, brief: dict[str, Any], previous_titles: list[str], batch_no: int
     ) -> list[dict[str, str]]:
-        """生成一批候选选题。"""
+        """
+        根据创作要求选择候选模板，同名历史标题追加新视角编号。
+
+        Args:
+            brief: 创作要求，包含栏目、物种、受众、写作要求等信息。
+            previous_titles: 同一品牌历次生成过的标题。
+            batch_no: 当前项目的候选批次序号。
+
+        Returns:
+            三个候选题，分别包含标题、角度和推荐理由。
+        """
         species = brief.get("species", "猫")
         column = brief.get("column", "科学养宠知识")
         requirements = brief.get("requirements", "")
@@ -102,7 +128,18 @@ class LocalLLM:
         feedback: str | None = None,
         parent: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        """根据选题和资料生成或修改稿件。"""
+        """
+        生成离线示例文章。提供父稿时在原稿基础上补充修改意见。
+
+        Args:
+            brief: 创作要求，包含栏目、物种、受众、写作要求等信息。
+            topic: 本次选中的候选题，包括标题和切入角度。
+            feedback: 改稿意见，首次写稿时为空。
+            parent: 改稿时使用的父稿及其内容，写初稿时为空。
+
+        Returns:
+            标题、正文和主张列表。
+        """
         species = brief.get("species", "猫")
         medical = brief.get("column") == "宠物健康科普" or any(
             word in f"{topic['title']}{brief.get('requirements', '')}" for word in MEDICAL_WORDS
@@ -161,7 +198,16 @@ class LocalLLM:
     async def plan_xhs(
         self, brief: dict[str, Any], manuscript: dict[str, Any]
     ) -> dict[str, Any]:
-        """规划小红书图文成品的页面内容。"""
+        """
+        根据正文标题和段落规划封面、摘要卡与配套文案。
+
+        Args:
+            brief: 创作要求，包含栏目、物种、受众、写作要求等信息。
+            manuscript: 当前稿件，包含标题、正文和主张。
+
+        Returns:
+            标题、短文、标签及按页排列的卡片。
+        """
         sections = re.split(r"\n(?=## )", manuscript["body"])
         content_sections = [s for s in sections if s.startswith("## ")][:3]
         cards = [
@@ -208,7 +254,12 @@ class LocalLLM:
 
 class OpenAICompatibleLLM:
     def __init__(self, settings: Settings) -> None:
-        """执行“__init__”这一步业务逻辑。"""
+        """
+        检查模型凭据并建立异步 HTTP 客户端。
+
+        Args:
+            settings: 服务配置。
+        """
         if not settings.llm_api_key:
             raise ValueError("LLM_API_KEY is required when LLM_PROVIDER=openai_compatible")
         self.base_url = settings.llm_base_url.rstrip("/")
@@ -221,7 +272,16 @@ class OpenAICompatibleLLM:
         await self.client.aclose()
 
     async def _generate_json(self, task: str, payload: dict[str, Any]) -> Any:
-        """调用模型接口并解析返回的 JSON。"""
+        """
+        把通用编辑规则、任务要求和输入发送给模型，解析响应中的 JSON。
+
+        Args:
+            task: 当前任务的提示词。
+            payload: 发送给模型的业务输入。
+
+        Returns:
+            模型生成的结构化结果，由具体任务方法读取所需字段。
+        """
         response = await self.client.post(
             f"{self.base_url}/chat/completions",
             headers={"Authorization": f"Bearer {self.api_key}"},
@@ -243,18 +303,45 @@ class OpenAICompatibleLLM:
         return json.loads(content)
 
     async def generate_topics(self, brief: dict[str, Any], previous_titles: list[str], batch_no: int) -> list[dict[str, str]]:
-        """生成一批候选选题。"""
+        """
+        调用选题提示词，传入历史标题与当前批次。
+
+        Args:
+            brief: 创作要求，包含栏目、物种、受众、写作要求等信息。
+            previous_titles: 同一品牌历次生成过的标题。
+            batch_no: 当前项目的候选批次序号。
+
+        Returns:
+            模型生成的候选题列表。
+        """
         data = await self._generate_json(GENERATE_TOPICS, {"brief": brief, "previous_titles": previous_titles, "batch_no": batch_no})
         return data["topics"]
 
     async def write_draft(self, brief: dict[str, Any], topic: dict[str, Any], feedback: str | None = None, parent: dict[str, Any] | None = None) -> dict[str, Any]:
-        """根据选题和资料生成或修改稿件。"""
+        """
+        调用长文提示词。改稿时同时传入旧稿和意见。
+
+        Args:
+            brief: 创作要求，包含栏目、物种、受众、写作要求等信息。
+            topic: 本次选中的候选题，包括标题和切入角度。
+            feedback: 改稿意见，首次写稿时为空。
+            parent: 改稿时使用的父稿及其内容，写初稿时为空。
+
+        Returns:
+            模型返回的标题、正文和主张数据。
+        """
         data = await self._generate_json(WRITE_DRAFT, {"brief": brief, "topic": topic, "feedback": feedback, "parent": parent})
         return data
 
     async def plan_xhs(self, brief: dict[str, Any], manuscript: dict[str, Any]) -> dict[str, Any]:
-        """规划小红书图文成品的页面内容。"""
+        """
+        调用小红书提示词，为已审正文规划图文内容。
+
+        Args:
+            brief: 创作要求，包含栏目、物种、受众、写作要求等信息。
+            manuscript: 当前稿件，包含标题、正文和主张。
+
+        Returns:
+            包含卡片、文案和标签的模型响应。
+        """
         return await self._generate_json(PLAN_XHS, {"brief": brief, "manuscript": manuscript})
-
-"""封装文本模型调用，并提供离线模式下可重复的结果。"""
-

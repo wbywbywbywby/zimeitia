@@ -1,3 +1,10 @@
+"""
+发布计划、手动导出和自动发布服务。
+
+release_id 标识两份成品的组合，publication_id 标识某个渠道的一次发布。
+运营确认的内容、账号和发布方式会在后续执行前再次核对。
+"""
+
 import io
 import json
 import zipfile
@@ -17,7 +24,19 @@ from app.infrastructure.storage import FileStorage
 
 
 def build_archive(preview, publication, storage: FileStorage) -> bytes:
-    """把指定渠道的成品和说明文件打包成 ZIP。"""
+    """
+    把指定渠道的成品打成 ZIP。
+
+    小红书包包含图片和配套文案，公众号包包含 HTML 与 Markdown。两种包都包含清单。
+
+    Args:
+        preview: 当前成品组合的完整预览，包括两渠道的内容和文件信息。
+        publication: 渠道发布记录，包含平台任务号和当前状态。
+        storage: 本地文件存储，负责解析相对路径及读取文件。
+
+    Returns:
+        压缩包的二进制内容，由调用方决定保存位置。
+    """
     channel = publication["channel"]
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
@@ -36,7 +55,13 @@ def build_archive(preview, publication, storage: FileStorage) -> bytes:
 
 
 def validate_link(publication, url: str) -> None:
-    """检查回填链接是否安全且属于对应平台。"""
+    """
+    验证回填链接的 HTTPS 格式与平台域名。已回填的记录只能重复提交原链接。
+
+    Args:
+        publication: 渠道发布记录，包含平台任务号和当前状态。
+        url: 运营回填的作品 HTTPS 链接。
+    """
     parsed = urlparse(url)
     require(parsed.scheme == "https" and bool(parsed.netloc), "invalid_publication_url", "作品链接必须是有效 HTTPS 地址", status_code=422)
     host = (parsed.hostname or "").lower()
@@ -48,7 +73,17 @@ def validate_link(publication, url: str) -> None:
 
 class PublishingService(BaseService):
     def __init__(self, db, reviews: ReviewService, xhs: XiaohongshuService, wechat: WechatService, storage: FileStorage, publisher: Publisher) -> None:
-        """执行“__init__”这一步业务逻辑。"""
+        """
+        组装预览、导出和平台发布所需的服务。
+
+        Args:
+            db: 业务数据库访问对象。
+            reviews: 待办和人工决定服务。
+            xhs: 小红书成品服务。
+            wechat: 公众号成品服务。
+            storage: 本地文件存储，负责解析相对路径及读取文件。
+            publisher: 平台发布器，提供提交及回执查询。
+        """
         super().__init__(db)
         self.reviews = reviews
         self.xhs = xhs
@@ -57,7 +92,18 @@ class PublishingService(BaseService):
         self.publisher = publisher
 
     async def prepare_release(self, project_id: str, source_version_id: str, xhs_result: dict[str, Any], wechat_result: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
-        """检查两份成品来自同一稿件版本并建立预览组合。"""
+        """
+        核对双方成品是否都已就绪且来自同一版本，创建预览组合和待办。
+
+        Args:
+            project_id: 本次创作任务的编号。
+            source_version_id: 两份成品共同使用的已审稿件版本编号。
+            xhs_result: 小红书成品编号、来源版本及制作结果。
+            wechat_result: 公众号成品编号、来源版本及制作结果。
+
+        Returns:
+            成品组合记录及运营预览待办。
+        """
         require(xhs_result["status"] == "ready" and wechat_result["status"] == "ready", "outputs_not_ready", "两份成品均合格后才能预览")
         require(xhs_result["source_version_id"] == source_version_id and wechat_result["source_version_id"] == source_version_id, "release_source_mismatch", "两份成品必须来自同一已审版本")
         # 版本和两份成品编号共同确定一个发布组合，重复运行会得到同一个 release_id。
@@ -112,7 +158,17 @@ class PublishingService(BaseService):
         return validate
 
     async def create_plan(self, project_id: str, release_id: str, decision: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any] | None]:
-        """保存发布计划，自动发布时同时保存确认快照。"""
+        """
+        保存运营选定的发布方式和渠道。自动发布额外保存成品及目标账号的确认快照。
+
+        Args:
+            project_id: 本次创作任务的编号。
+            release_id: 预览中两份渠道成品的组合编号。
+            decision: 人工决定，包含待办编号、操作类型及业务参数。
+
+        Returns:
+            发布计划和确认记录。手动导出时确认记录为 None。
+        """
         mode = decision["action"]
         channels = decision["channels"]
         account_ids = decision.get("account_ids", {}) if mode == "auto" else {}
@@ -141,7 +197,21 @@ class PublishingService(BaseService):
         return plan, confirmation
 
     async def register(self, project_id: str, release_id: str, plan_state: dict[str, Any], confirmation_state: dict[str, Any] | None) -> dict[str, str]:
-        """为计划中的渠道建立发布记录和后台任务。"""
+        """
+        按计划登记各渠道的发布记录。
+
+        自动发布先核验确认快照，再把发布记录和后台任务放在同一事务。
+        手动发布只登记待导出的记录。
+
+        Args:
+            project_id: 本次创作任务的编号。
+            release_id: 预览中两份渠道成品的组合编号。
+            plan_state: 工作流保存的发布计划引用。
+            confirmation_state: 自动发布的确认记录，手动导出时为空。
+
+        Returns:
+            以渠道为键、发布编号为值的字典。
+        """
         publication_ids: dict[str, str] = {}
         async with self.db.transaction() as conn:
             await conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (f"register:{release_id}",))
@@ -198,7 +268,16 @@ class PublishingService(BaseService):
         return {**release, "xhs": xhs, "wechat": {**wechat, "article_html": article_html}}
 
     async def export(self, publication_id: str, operator_id: str) -> dict[str, Any]:
-        """生成手动发布包，并防止并发请求重复导出。"""
+        """
+        为手动发布生成 ZIP。平台授权不足时也可以走手动导出。
+
+        Args:
+            publication_id: 单个渠道的发布记录编号。
+            operator_id: 由服务端确认的操作人编号。
+
+        Returns:
+            文件信息及是否复用已有导出包，下载地址由 API 层补充。
+        """
         publication = await self.get_publication(publication_id)
         permission_fallback = publication["mode"] == "auto" and publication["status"] == "failed" and not publication["platform_task_id"] and (publication["error"] or {}).get("code") in {"platform_authorization_missing", "platform_permission_denied"}
         require(publication["status"] in {"pending_export", "awaiting_backfill"} or permission_fallback, "export_not_allowed", "当前发布状态不允许手动导出")
@@ -213,6 +292,7 @@ class PublishingService(BaseService):
         async with self.db.transaction() as conn:
             cursor = await conn.execute("SELECT export_asset_id, status FROM publications WHERE id = %s FOR UPDATE", (publication_id,))
             locked = await cursor.fetchone()
+            # 在锁内再次检查导出记录，处理两次点击同时到达的情况。
             if locked["export_asset_id"]:
                 cursor = await conn.execute("SELECT * FROM assets WHERE id = %s", (locked["export_asset_id"],))
                 return {"publication_id": publication_id, "asset": await cursor.fetchone(), "duplicate": True, "status": locked["status"]}
@@ -246,7 +326,18 @@ class PublishingService(BaseService):
         return result
 
     async def execute(self, publication_id: str) -> dict[str, Any]:
-        """执行一次自动发布，发送前再次检查计划和账号。"""
+        """
+        执行单个渠道的自动发布。
+
+        核对发布计划和账号授权，再尝试领取发送权。
+        已有平台编号或结果待核实时改为查询回执。
+
+        Args:
+            publication_id: 单个渠道的发布记录编号。
+
+        Returns:
+            当前发布记录，包含处理状态、回执或错误说明。
+        """
         publication = await self.get_publication(publication_id)
         require(publication["mode"] == "auto", "not_auto_publication", "该记录不是自动发布任务")
         if publication["status"] in {"succeeded", "invalidated", "cancelled"}:
@@ -279,6 +370,7 @@ class PublishingService(BaseService):
         publication = await self.get_publication(publication_id)
         try:
             submitted = await self.publisher.submit(publication["channel"], publication, content)
+            # 平台响应缺少编号时无法确认是否已受理，保留回执并标记为待核实。
             if not submitted.get("platform_task_id"):
                 await self.db.execute("UPDATE publications SET status = 'result_unknown', receipt = %s WHERE id = %s", (Jsonb(submitted.get("receipt")), publication_id))
                 return await self.get_publication(publication_id)
@@ -315,7 +407,15 @@ class PublishingService(BaseService):
         return publication
 
     async def retry_publication(self, publication_id: str) -> dict[str, Any]:
-        """只重试明确失败且平台未受理的任务。"""
+        """
+        为明确失败且没有平台任务编号的自动发布重新排队。
+
+        Args:
+            publication_id: 单个渠道的发布记录编号。
+
+        Returns:
+            发布编号、重试任务编号和排队状态。
+        """
         async with self.db.transaction() as conn:
             cursor = await conn.execute("SELECT * FROM publications WHERE id = %s FOR UPDATE", (publication_id,))
             publication = await cursor.fetchone()
@@ -332,7 +432,18 @@ class PublishingService(BaseService):
             return {"publication_id": publication_id, "job_id": job_id, "status": "queued"}
 
     async def request_replan(self, project_id: str, release_id: str, reason: str, operator_id: str) -> dict[str, Any]:
-        """废止旧确认和计划，并重新排入预览流程。"""
+        """
+        撤销当前成品组合的旧确认，取消尚未执行的自动发布任务并重新排入预览。
+
+        Args:
+            project_id: 本次创作任务的编号。
+            release_id: 预览中两份渠道成品的组合编号。
+            reason: 内容或账号变更的原因。
+            operator_id: 由服务端确认的操作人编号。
+
+        Returns:
+            预览恢复任务编号、成品组合编号和排队状态。
+        """
         require(bool(reason.strip()), "replan_reason_required", "重新预览必须说明内容或账号变化原因", status_code=422)
         async with self.db.transaction() as conn:
             cursor = await conn.execute("SELECT thread_id FROM workflow_runs WHERE project_id = %s FOR UPDATE", (project_id,))
@@ -378,5 +489,3 @@ class PublishingService(BaseService):
         row = await self.db.fetch_one("SELECT * FROM assets WHERE id = %s", (asset_id,))
         require(row is not None, "asset_not_found", "文件不存在", status_code=404)
         return row
-"""准备发布成品，验证发布计划，并跟踪导出或平台发布结果。"""
-

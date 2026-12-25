@@ -1,3 +1,9 @@
+"""
+稿件版本服务。
+
+初稿和修订稿都保存为独立版本。定稿前核对稿件、资料、核查结果和人工批准记录。
+"""
+
 import re
 from typing import Any
 
@@ -10,7 +16,18 @@ from app.infrastructure.models import LLM
 
 
 def normalize_claims(body: str, supplied: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """整理模型给出的主张，补齐稳定编号和默认字段。"""
+    """
+    整理模型返回的主张并补查正文中的诊疗表述。
+
+    主张编号必须唯一。未知风险或命中诊疗关键词的句子进入医疗证据核查。
+
+    Args:
+        body: 稿件正文。
+        supplied: 模型返回的主张列表。
+
+    Returns:
+        带主张编号、正文片段和风险标签的列表。
+    """
     # 模型可能漏标诊疗主张，所以这里再扫描正文，避免危险内容绕过资料核查。
     claims = [dict(claim) for claim in supplied]
     ids = {claim.get("id") for claim in claims}
@@ -38,7 +55,13 @@ def normalize_claims(body: str, supplied: list[dict[str, Any]]) -> list[dict[str
 
 class ManuscriptService(BaseService):
     def __init__(self, db, llm: LLM) -> None:
-        """执行“__init__”这一步业务逻辑。"""
+        """
+        绑定稿件存储和写作模型。
+
+        Args:
+            db: 业务数据库访问对象。
+            llm: 文本模型实现，支持离线模板或外部接口。
+        """
         super().__init__(db)
         self.llm = llm
 
@@ -59,7 +82,23 @@ class ManuscriptService(BaseService):
         parent_id: str | None = None,
         feedback: str | None = None,
     ) -> dict[str, Any]:
-        """保存新的稿件版本及其主张。"""
+        """
+        生成并保存初稿或修订稿。
+
+        先按项目、资料集和父版本查找已有稿件。需要生成时，读取当前资料并调用模型。
+
+        Args:
+            project_id: 本次创作任务的编号。
+            brief: 创作要求，包含栏目、物种、受众、写作要求等信息。
+            topic: 本次选中的候选题，包括标题和切入角度。
+            source_set_id: 稿件所用的资料集版本编号。
+            parent_id: 改稿时使用的父稿编号，初稿为空。
+            feedback: 改稿意见，首次写稿时为空。
+
+        Returns:
+            完整的稿件记录，包括版本号、正文和主张。
+        """
+        # 同一写稿步骤被重放时，优先复用已经保存的版本。
         existing = await self.db.fetch_one(
             "SELECT * FROM manuscript_versions WHERE project_id = %s AND source_set_id = %s AND parent_id IS NOT DISTINCT FROM %s ORDER BY version_no DESC LIMIT 1",
             (project_id, source_set_id, parent_id),
@@ -69,15 +108,17 @@ class ManuscriptService(BaseService):
         parent = await self.get(parent_id) if parent_id else None
         if parent:
             require(parent["project_id"] == project_id, "version_project_mismatch", "父版本不属于当前任务")
+        # 使用当前资料集的记录，确保补证后的写稿能看到最新资料。
         references = await self.db.fetch_all(
             "SELECT id, title, url, source_type, published_at::text AS published_at, excerpt, locator, applicable_species, verified, verification_note "
             "FROM sources WHERE source_set_id = %s ORDER BY created_at, id", (source_set_id,)
         )
         generated = await self.llm.write_draft({**brief, "references": references}, topic, feedback, parent)
         require(bool(generated.get("body")), "empty_manuscript", "模型未生成正文", status_code=502)
-        # 版本号在事务内按当前最大值递增，确保同一个项目的历史顺序清楚。
+        # 按当前项目已有版本号计算下一个编号。
         row = await self.db.fetch_one("SELECT COALESCE(MAX(version_no), 0) + 1 AS version_no FROM manuscript_versions WHERE project_id = %s", (project_id,))
         version_id = new_id("draft")
+        # 保存稿件时一并保存整理后的主张，供核查节点使用。
         async with self.db.transaction() as conn:
             await conn.execute(
                 "INSERT INTO manuscript_versions(id, project_id, parent_id, version_no, source_set_id, title, body, claims) "
@@ -91,7 +132,18 @@ class ManuscriptService(BaseService):
         return await self.db.fetch_all("SELECT * FROM manuscript_versions WHERE project_id = %s ORDER BY version_no", (project_id,))
 
     async def approve(self, project_id: str, draft_id: str, source_set_id: str, check_result: dict[str, Any], decision: dict[str, Any]) -> None:
-        """记录审核通过的稿件版本。"""
+        """
+        核对项目归属、稿件与资料版本、核查结果及已保存的批准决定。
+
+        所有条件满足后将稿件标为 approved。
+
+        Args:
+            project_id: 本次创作任务的编号。
+            draft_id: 当前稿件版本编号。
+            source_set_id: 稿件所用的资料集版本编号。
+            check_result: 与稿件和资料版本对应的核查结果。
+            decision: 人工决定，包含待办编号、操作类型及业务参数。
+        """
         manuscript = await self.get(draft_id)
         require(manuscript["project_id"] == project_id, "version_project_mismatch", "稿件不属于当前任务")
         require(manuscript["source_set_id"] == source_set_id, "source_version_changed", "资料集已变化，不能沿用旧批准")
@@ -105,5 +157,3 @@ class ManuscriptService(BaseService):
         )
         require(saved is not None and saved["action"] == "approve" and saved["target_id"] == draft_id, "stale_approval", "批准记录无效或属于旧版本")
         await self.db.execute("UPDATE manuscript_versions SET status = 'approved' WHERE id = %s", (draft_id,))
-"""管理稿件版本，以及稿件内容和主张的保存读取。"""
-

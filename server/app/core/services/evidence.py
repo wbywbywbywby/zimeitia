@@ -1,3 +1,10 @@
+"""
+资料集与证据核查服务。
+
+证据关联由稿件版本、资料集和主张编号共同定位。新稿即使复用主张编号，
+也需要建立能支持当前版本的证据关联。
+"""
+
 from typing import Any
 from urllib.parse import urlparse
 
@@ -15,13 +22,29 @@ VERIFIED_TYPES = {"veterinary_guideline", "veterinary_institution", "peer_review
 
 class EvidenceService(BaseService):
     def __init__(self, db, manuscripts: ManuscriptService, reviews: ReviewService) -> None:
-        """执行“__init__”这一步业务逻辑。"""
+        """
+        绑定稿件读取、资料存储和待办服务。
+
+        Args:
+            db: 业务数据库访问对象。
+            manuscripts: 稿件服务，按版本编号读取原稿。
+            reviews: 待办和人工决定服务。
+        """
         super().__init__(db)
         self.manuscripts = manuscripts
         self.reviews = reviews
 
     async def create_initial(self, project_id: str, brief: dict[str, Any]) -> str:
-        """为项目建立第一版资料集。"""
+        """
+        创建或复用项目的第一版资料集。
+
+        Args:
+            project_id: 本次创作任务的编号。
+            brief: 创作要求，包含栏目、物种、受众、写作要求等信息。
+
+        Returns:
+            初始资料集编号。
+        """
         existing = await self.db.fetch_one("SELECT id FROM source_sets WHERE project_id = %s AND version_no = 1", (project_id,))
         if existing:
             return existing["id"]
@@ -51,7 +74,21 @@ class EvidenceService(BaseService):
         return source_id
 
     async def verify(self, project_id: str, draft_id: str, source_set_id: str, brief: dict[str, Any]) -> dict[str, Any]:
-        """逐条核对诊疗主张的资料是否可信且适用。"""
+        """
+        核查当前稿件中的诊疗主张。
+
+        逐项检查来源类型、核验标记、日期、摘录、原文位置、适用范围及物种。
+        存在冲突或缺少可靠资料时，只允许补证或改稿。
+
+        Args:
+            project_id: 本次创作任务的编号。
+            draft_id: 当前稿件版本编号。
+            source_set_id: 稿件所用的资料集版本编号。
+            brief: 创作要求，包含栏目、物种、受众、写作要求等信息。
+
+        Returns:
+            核查结果、对应的审稿待办和清空的旧决定。
+        """
         manuscript = await self.manuscripts.get(draft_id)
         require(manuscript["source_set_id"] == source_set_id, "source_version_mismatch", "稿件与资料版本不一致")
         issues = []
@@ -65,6 +102,7 @@ class EvidenceService(BaseService):
                 "JOIN sources s ON s.id = ce.source_id WHERE ce.source_set_id = %s AND ce.claim_id = %s AND ce.draft_version_id = %s",
                 (source_set_id, claim["id"], draft_id),
             )
+            # 先检查明确标记的冲突。即使另有支持资料，冲突也会阻止这一条主张通过。
             if any((item.get("verification_note") or "").strip().startswith("冲突") for item in cursor):
                 issues.append({"code": "conflicting_evidence", "claim_id": claim["id"], "message": "有冲突资料，请退回修订并重新核查"})
                 continue
@@ -104,7 +142,18 @@ class EvidenceService(BaseService):
         return {"check_result": result, "pending_action": pending, "review_decision": None}
 
     async def supplement(self, project_id: str, draft_id: str, old_source_set_id: str, additions: list[dict[str, Any]]) -> str:
-        """复制旧资料并加入补充资料，创建新的资料版本。"""
+        """
+        复制原资料集并添加新的主张证据关联，将当前稿件指向新资料集。
+
+        Args:
+            project_id: 本次创作任务的编号。
+            draft_id: 当前稿件版本编号。
+            old_source_set_id: 补证前的资料集版本编号。
+            additions: 补充资料及其对应的主张、原文位置和适用范围。
+
+        Returns:
+            新资料集编号。原稿正文和版本号保留，旧核查结果清空。
+        """
         require(bool(additions), "sources_required", "补证至少需要一条资料", status_code=422)
         manuscript = await self.manuscripts.get(draft_id)
         claim_ids = {claim["id"] for claim in manuscript["claims"]}
@@ -127,6 +176,7 @@ class EvidenceService(BaseService):
                     "SELECT %s, %s, title, url, source_type, published_at, excerpt, locator, applicable_species, verified, verification_note FROM sources WHERE id = %s",
                     (copied_id, new_set_id, source["id"]),
                 )
+            # 新资料集中的来源编号已变化，复制旧关联时需要换成对应的新来源编号。
             old_links = await conn.execute("SELECT * FROM claim_evidence WHERE source_set_id = %s AND draft_version_id = %s", (old_source_set_id, draft_id))
             for link in await old_links.fetchall():
                 await conn.execute(
@@ -155,7 +205,16 @@ class EvidenceService(BaseService):
         return {**source_set, "sources": sources, "claim_evidence": evidence}
 
     def validator(self, action: str, payload: dict[str, Any]):
-        """构造人工资料审核决定的检查函数。"""
+        """
+        构造稿件审核决定的校验函数。
+
+        Args:
+            action: 本次操作的名称。
+            payload: 本次操作提交的字段。
+
+        Returns:
+            在待办事务内检查稿件、资料版本和所选操作的异步函数。
+        """
         async def validate(conn, task):
             """确认审核针对当前稿件和资料版本。"""
             draft_id = payload.get("draft_version_id")
@@ -173,5 +232,3 @@ class EvidenceService(BaseService):
                 require(bool(payload.get("sources")), "sources_required", "补证至少需要一条资料", status_code=422)
             return payload
         return validate
-"""管理资料版本，并检查诊疗主张是否有合格的兽医依据。"""
-

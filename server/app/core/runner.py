@@ -1,3 +1,10 @@
+"""
+工作流启动与恢复模块。
+
+图负责决定下一步，执行器负责找到该线程上一次保存的位置。
+后台任务通过 start()、resume() 或 restart_preview() 进入工作流。
+"""
+
 from typing import Any
 
 from langgraph.types import Command
@@ -8,17 +15,41 @@ from app.core.state import initial_state
 
 class WorkflowRunner:
     def __init__(self, graph, db) -> None:
-        """执行“__init__”这一步业务逻辑。"""
+        """
+        保存编译后的工作流和失败记录所需的数据库对象。
+
+        Args:
+            graph: 已编译并绑定检查点的 LangGraph 工作流。
+            db: 业务数据库访问对象。
+        """
         self.graph = graph
         self.db = db
 
     @staticmethod
     def config(thread_id: str) -> dict[str, Any]:
-        """为工作流设置唯一线程编号和运行上限。"""
+        """
+        构造 LangGraph 的线程配置。
+
+        Args:
+            thread_id: 工作流线程编号，用于读取原来的检查点。
+
+        Returns:
+            包含 thread_id 和 60 步递归上限的配置字典。
+        """
         return {"configurable": {"thread_id": thread_id}, "recursion_limit": 60}
 
     async def start(self, project_id: str, thread_id: str, brief: dict[str, Any]):
-        """从头启动工作流，或接着已有保存进度继续。"""
+        """
+        启动新项目，或继续已有线程的未完成步骤。
+
+        Args:
+            project_id: 本次创作任务的编号。
+            thread_id: 工作流线程编号，用于读取原来的检查点。
+            brief: 创作要求，包含栏目、物种、受众、写作要求等信息。
+
+        Returns:
+            执行到下一个人工暂停点或结束时的工作流状态。
+        """
         config = self.config(thread_id)
         current = await self.graph.aget_state(config)
         try:
@@ -33,7 +64,19 @@ class WorkflowRunner:
             raise
 
     async def resume(self, project_id: str, thread_id: str, decision: dict[str, Any]):
-        """把人工决定交还给暂停中的工作流。"""
+        """
+        恢复人工暂停点，或在决定已消费后继续未完成的步骤。
+
+        如果当前暂停的是另一条待办，旧决定会被忽略。没有检查点时抛出业务错误。
+
+        Args:
+            project_id: 本次创作任务的编号。
+            thread_id: 工作流线程编号，用于读取原来的检查点。
+            decision: 人工决定，包含待办编号、操作类型及业务参数。
+
+        Returns:
+            本次执行后的状态，或当前无需继续执行的状态。
+        """
         config = self.config(thread_id)
         current = await self.graph.aget_state(config)
         if not current.values:
@@ -41,10 +84,12 @@ class WorkflowRunner:
         pending = current.values.get("pending_action")
         try:
             # 只有当前暂停的待办和收到的决定对得上，才把决定交回工作流。
+            # 只有仍处于人工中断时，才需要用 Command(resume=...) 提交决定。
             if any(task.interrupts for task in current.tasks):
                 if not pending or pending.get("id") != decision["review_task_id"]:
                     return current.values
                 return await self.graph.ainvoke(Command(resume=decision), config=config)
+            # 决定已消费但后续节点故障时，从检查点继续执行。重复提交旧决定会干扰新待办。
             if current.next:
                 return await self.graph.ainvoke(None, config=config)
             return current.values
@@ -53,12 +98,28 @@ class WorkflowRunner:
             raise
 
     async def _failed(self, project_id: str, error: str) -> None:
-        """把工作流异常写入项目和运行记录。"""
+        """
+        把失败状态写入项目和工作流运行记录，供进度查询使用。
+
+        Args:
+            project_id: 本次创作任务的编号。
+            error: 本次执行的错误说明。
+        """
         await self.db.execute("UPDATE projects SET status = 'failed', current_stage = 'workflow_failed', updated_at = now() WHERE id = %s", (project_id,))
         await self.db.execute("UPDATE workflow_runs SET status = 'failed', last_error = %s, updated_at = now() WHERE project_id = %s", (error, project_id))
 
     async def restart_preview(self, project_id: str, thread_id: str, release_id: str):
-        """保留已完成成品，重新进行发布预览。"""
+        """
+        保留已经通过审核的两份成品，重新进入发布预览。
+
+        Args:
+            project_id: 本次创作任务的编号。
+            thread_id: 工作流线程编号，用于读取原来的检查点。
+            release_id: 预览中两份渠道成品的组合编号。
+
+        Returns:
+            新预览待办生成后的工作流状态。
+        """
         config = self.config(thread_id)
         current = await self.graph.aget_state(config)
         if not current.values:
@@ -79,5 +140,3 @@ class WorkflowRunner:
         except Exception as exc:
             await self._failed(project_id, str(exc))
             raise
-"""启动或恢复 LangGraph 工作流，并更新运行状态。"""
-

@@ -1,3 +1,9 @@
+"""
+基于 PostgreSQL 的任务队列。
+
+API 登记任务，Worker 领取并执行。领取和完成是独立步骤，执行时还会再核对领取次数。
+"""
+
 from datetime import timedelta
 from typing import Any
 
@@ -7,12 +13,28 @@ from app.infrastructure.database import Database
 
 class JobQueue:
     def __init__(self, db: Database, lease_seconds: int = 300) -> None:
-        """执行“__init__”这一步业务逻辑。"""
+        """
+        绑定任务存储及超时重领参数。
+
+        Args:
+            db: 业务数据库访问对象。
+            lease_seconds: 运行中任务允许再次领取前的租期秒数。
+        """
         self.db = db
         self.lease_seconds = lease_seconds
 
     async def claim(self, job_type: str | None = None) -> dict[str, Any] | None:
-        """原子领取一条可运行任务，并增加执行次数。"""
+        """
+        领取一条可执行的队列记录。
+
+        查找已到执行时间的任务或超过租期的运行中任务。跳过其他事务已锁定的记录。
+
+        Args:
+            job_type: 可选任务类型，省略时领取任一类型。
+
+        Returns:
+            标为 running 且已增加尝试次数的任务。无可领任务或选中任务已达上限时返回 None。
+        """
         type_filter = "AND job_type = %s" if job_type else ""
         params: tuple[Any, ...] = (self.lease_seconds, job_type) if job_type else (self.lease_seconds,)
         async with self.db.transaction() as conn:
@@ -36,16 +58,27 @@ class JobQueue:
             return await cursor.fetchone()
 
     async def complete(self, job_id: str, *, conn=None) -> None:
-        """把任务标记为成功并释放租约。"""
+        """
+        标记任务成功并释放租约。
+
+        Args:
+            job_id: 后台任务编号。
+            conn: 可选的当前执行事务连接，省略时通过数据库对象更新。
+        """
         await (conn or self.db).execute("UPDATE jobs SET status = 'succeeded', locked_at = NULL, updated_at = now() WHERE id = %s", (job_id,))
 
     async def fail(self, job: dict[str, Any], error: str, *, conn=None) -> None:
-        """记录失败原因，安排稍后重试或标记最终失败。"""
+        """
+        保存错误信息。未达上限时延迟重试，等待时间随尝试次数增加，最多 30 秒。
+
+        Args:
+            job: 已领取的后台任务及其执行次数。
+            error: 本次执行的错误说明。
+            conn: 可选的当前执行事务连接，省略时通过数据库对象更新。
+        """
         retry = job["attempts"] < job["max_attempts"]
         # 失败后稍等再试，等待时间逐步变长，避免故障时不停撞同一个服务。
         await (conn or self.db).execute(
             "UPDATE jobs SET status = %s, run_at = %s, locked_at = NULL, last_error = %s, updated_at = now() WHERE id = %s",
             ("queued" if retry else "failed", utcnow() + timedelta(seconds=min(30, 2 ** job["attempts"])), error, job["id"]),
         )
-"""从数据库领取后台任务，并安全地标记任务结果。"""
-

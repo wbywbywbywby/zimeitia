@@ -1,3 +1,10 @@
+"""
+小红书图文包制作。
+
+先规划每张卡片的内容，再校对页码和原文摘录，最后逐页渲染并保存图片。
+失败页记录在 failed_pages，供后续局部重试使用。
+"""
+
 from typing import Any
 
 from psycopg.types.json import Jsonb
@@ -13,7 +20,16 @@ from app.infrastructure.storage import FileStorage
 
 class XiaohongshuService(BaseService):
     def __init__(self, db, llm: LLM, renderer: CardRenderer, storage: FileStorage, manuscripts: ManuscriptService) -> None:
-        """执行“__init__”这一步业务逻辑。"""
+        """
+        绑定文本模型、渲染器、持久化和稿件读取服务。
+
+        Args:
+            db: 业务数据库访问对象。
+            llm: 文本模型实现，支持离线模板或外部接口。
+            renderer: 使用品牌模板绘制图片的渲染器。
+            storage: 本地文件存储，负责解析相对路径及读取文件。
+            manuscripts: 稿件服务，按版本编号读取原稿。
+        """
         super().__init__(db)
         self.llm = llm
         self.renderer = renderer
@@ -29,7 +45,23 @@ class XiaohongshuService(BaseService):
         check_result: dict[str, Any],
         previous: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        """生成小红书图片、标题、正文和标签。"""
+        """
+        从已审稿件生成小红书图文包。
+
+        先验证稿件版本，随后规划卡片、逐页渲染并登记素材。
+        遇到失败时保留已成功的图片，下一次重试可沿用同版本的成功页。
+
+        Args:
+            project_id: 本次创作任务的编号。
+            brand_id: 品牌编号。
+            brief: 创作要求，包含栏目、物种、受众、写作要求等信息。
+            approved_version_id: 已批准的稿件版本编号。
+            check_result: 与稿件和资料版本对应的核查结果。
+            previous: 同一已审版本上次生成的结果，供失败页重试时复用。
+
+        Returns:
+            标题、文案、标签、卡片计划、图像列表、失败页和制作状态。
+        """
         require(check_result.get("draft_version_id") == approved_version_id and check_result.get("passed") is True, "unapproved_source", "小红书成品只能读取核查通过的已审版本")
         manuscript = await self.manuscripts.get(approved_version_id)
         if previous is None:
@@ -43,6 +75,7 @@ class XiaohongshuService(BaseService):
                     return previous
         plan = previous.get("plan") if previous else None
         failed = set(previous.get("failed_pages", [])) if previous else set()
+        # 再次请求卡片规划，同页码的成功卡片继续沿用旧内容。
         if plan and failed:
             fresh = await self.llm.plan_xhs(brief, manuscript)
             old_cards = plan.get("cards", [])
@@ -72,6 +105,7 @@ class XiaohongshuService(BaseService):
         errors = {int(page): "摘要卡规划或校验失败" for page in failed_pages}
         for card in cards:
             page = int(card.get("page", 0))
+            # 新成品记录引用旧图片路径和校验值，避免重复渲染。
             if page in reusable and page not in errors and page not in failed:
                 old = reusable[page]
                 await self.db.execute(
@@ -115,7 +149,16 @@ class XiaohongshuService(BaseService):
 
     @staticmethod
     def _validate_plan(cards: list[dict[str, Any]], manuscript: dict[str, Any]) -> set[int]:
-        """检查图片页数及每页内容是否符合发布要求。"""
+        """
+        检查页数、顺序、封面、必要字段及摘录是否来自原稿。
+
+        Args:
+            cards: 按页码排列的卡片计划。
+            manuscript: 当前稿件，包含标题、正文和主张。
+
+        Returns:
+            需要修复的页码集合，空集合表示计划通过。
+        """
         errors: set[int] = set()
         pages = [card.get("page") for card in cards]
         if not 3 <= len(cards) <= 5 or pages != list(range(1, len(cards) + 1)):
@@ -158,6 +201,3 @@ class XiaohongshuService(BaseService):
             "failed_pages": (error or {}).get("failed_pages", []),
             "error": error,
         }
-
-"""生成小红书图文成品，并准备可供手动发布的素材。"""
-

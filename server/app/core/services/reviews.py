@@ -1,3 +1,10 @@
+"""
+人工待办和决定服务。
+
+工作流节点创建待办，HTTP 接口提交决定，后台任务把决定带回原线程。
+同一条待办的有效决定只保存一次。
+"""
+
 from collections.abc import Awaitable, Callable
 from typing import Any
 
@@ -23,7 +30,20 @@ class ReviewService(BaseService):
         *,
         conn: AsyncConnection[Any] | None = None,
     ) -> dict[str, Any]:
-        """建立人工待办，并把项目和工作流标成等待决定。"""
+        """
+        创建待办并更新项目等待状态。已有同一目标的待办时复用它。
+
+        Args:
+            project_id: 本次创作任务的编号。
+            task_type: 待办类型，决定客户端要展示的操作。
+            target_id: 本次待办对应的批次、稿件或成品组合编号。
+            allowed_actions: 本次待办允许提交的操作列表。
+            payload: 待办展示数据或本次用户提交的操作字段。
+            conn: 可选的外层事务连接，用于和上游写入一起提交。
+
+        Returns:
+            供接口与工作流使用的待办字典。
+        """
         async with self.transaction(conn) as tx:
             existing = await tx.execute(
                 "SELECT * FROM review_tasks WHERE project_id = %s AND type = %s AND target_id = %s AND status = 'pending'",
@@ -72,7 +92,23 @@ class ReviewService(BaseService):
         operator_id: str,
         validator: Validator | None = None,
     ) -> dict[str, Any]:
-        """验证并保存人工决定，同时排入工作流恢复任务。"""
+        """
+        校验并登记人工决定，同时安排工作流恢复。
+
+        在事务中锁定线程和待办，检查目标、操作权限及重复提交。
+        决定、后台任务和项目状态一起提交，避免恢复任务丢失。
+
+        Args:
+            project_id: 本次创作任务的编号。
+            task_id: 待办编号，用来定位这一次人工操作。
+            action: 本次操作的名称。
+            payload: 待办展示数据或本次用户提交的操作字段。
+            operator_id: 由服务端确认的操作人编号。
+            validator: 当前业务操作的异步校验函数，可省略。
+
+        Returns:
+            决定编号、后台任务编号、是否重复及接收状态。原样重交会返回原决定。
+        """
         async with self.db.transaction() as conn:
             run = await conn.execute("SELECT thread_id FROM workflow_runs WHERE project_id = %s FOR UPDATE", (project_id,))
             run_row = await run.fetchone()
@@ -93,9 +129,11 @@ class ReviewService(BaseService):
                     job_row = await job.fetchone()
                     return {"decision_id": old_decision["id"], "job_id": job_row["id"] if job_row else None, "duplicate": True, "status": "already_accepted"}
                 raise DomainError("stale_review_task", "该待办已处理，不能重复提交或沿用旧页面", details={"target_id": task["target_id"]})
+            # 由选题、证据或发布服务检查具体内容，再核对待办是否允许该操作。
             normalized = await validator(conn, task) if validator else payload
             require(action in task["allowed_actions"], "action_not_allowed", "当前状态不允许此操作", details={"allowed_actions": task["allowed_actions"]})
             decision_id = new_id("decision")
+            # 补齐恢复时所需的待办、决定和操作人编号，交给 Worker。
             resume_payload = {
                 **normalized,
                 "action": action,
@@ -133,6 +171,3 @@ class ReviewService(BaseService):
             "SELECT d.*, t.type, t.target_id FROM review_decisions d JOIN review_tasks t ON t.id = d.review_task_id "
             "WHERE d.project_id = %s ORDER BY d.created_at", (project_id,)
         )
-
-"""创建人工待办、接收审核决定，并安排工作流恢复。"""
-

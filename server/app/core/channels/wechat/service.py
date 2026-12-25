@@ -1,3 +1,10 @@
+"""
+微信公众号成品制作。
+
+读取已审稿件，补充已核验的资料依据，生成公众号摘要和排版正文。
+平台草稿提交与回执查询由 infrastructure/publishers/base.py 处理。
+"""
+
 import html
 import re
 from typing import Any
@@ -18,7 +25,9 @@ def markdown_to_html(markdown: str) -> str:
     paragraphs: list[str] = []
 
     def flush() -> None:
-        """执行“flush”这一步业务逻辑。"""
+        """
+        将连续的正文行合并为一个段落，保留段内换行，然后清空缓冲区。
+        """
         if paragraphs:
             blocks.append("<p>" + "<br>".join(paragraphs) + "</p>")
             paragraphs.clear()
@@ -43,7 +52,17 @@ def markdown_to_html(markdown: str) -> str:
 
 
 def render_article(title: str, summary: str, publication_body: str) -> tuple[str, str]:
-    """把文章内容套入公众号文章页面模板。"""
+    """
+    把正文和摘要组装成带样式的 HTML 文档。
+
+    Args:
+        title: 文章标题。
+        summary: 显示在文章开头的摘要。
+        publication_body: 包含正文及资料依据的 Markdown。
+
+    Returns:
+        正文 HTML 片段及含标题、摘要和样式的完整 HTML。
+    """
     article_html = markdown_to_html(publication_body)
     document = (
         "<!doctype html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\">"
@@ -56,13 +75,34 @@ def render_article(title: str, summary: str, publication_body: str) -> tuple[str
 
 class WechatService(BaseService):
     def __init__(self, db, storage: FileStorage, manuscripts: ManuscriptService) -> None:
-        """执行“__init__”这一步业务逻辑。"""
+        """
+        绑定公众号成品的数据库、存储和稿件服务。
+
+        Args:
+            db: 业务数据库访问对象。
+            storage: 本地文件存储，负责解析相对路径及读取文件。
+            manuscripts: 稿件服务，按版本编号读取原稿。
+        """
         super().__init__(db)
         self.storage = storage
         self.manuscripts = manuscripts
 
     async def build(self, project_id: str, brand_id: str, brief: dict[str, Any], approved_version_id: str, check_result: dict[str, Any]) -> dict[str, Any]:
-        """创建公众号文章成品和相关文件。"""
+        """
+        按已审版本生成公众号文章。
+
+        有可用成品时直接复用。核查中引用的资料会附在正文末尾，排版完成后保存两种格式。
+
+        Args:
+            project_id: 本次创作任务的编号。
+            brand_id: 品牌编号。
+            brief: 创作要求，包含栏目、物种、受众、写作要求等信息。
+            approved_version_id: 已批准的稿件版本编号。
+            check_result: 与稿件和资料版本对应的核查结果。
+
+        Returns:
+            文章成品、文件编号、来源版本、状态及错误信息。
+        """
         require(check_result.get("draft_version_id") == approved_version_id and check_result.get("passed") is True, "unapproved_source", "公众号成品只能读取核查通过的已审版本")
         latest = await self.db.fetch_one(
             "SELECT * FROM channel_products WHERE project_id = %s AND source_version_id = %s AND channel = 'wechat' ORDER BY version_no DESC LIMIT 1",
@@ -81,6 +121,7 @@ class WechatService(BaseService):
             summary = f"适用物种：{brief['species']}。{compact_summary(manuscript['body'], 64)} 科普不能替代专业兽医诊疗，持续或加重的不适请及时就医。"
         publication_body = manuscript["body"]
         evidence_ids = check_result.get("evidence_record_ids", [])
+        # 只展示本次核查实际采用的证据，避免把其他版本的资料带进正文。
         if evidence_ids:
             citations = await self.db.fetch_all(
                 "SELECT s.title, s.url, ce.locator, ce.scope FROM claim_evidence ce "
@@ -145,5 +186,3 @@ class WechatService(BaseService):
             "assets": assets,
             "error": row["error"],
         }
-"""生成微信公众号稿件，并处理微信草稿和发布回执。"""
-

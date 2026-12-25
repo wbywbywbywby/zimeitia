@@ -1,3 +1,10 @@
+"""
+成品和发布接口。
+
+按成品组合查看两份预览，按渠道发布记录处理导出、回填、重试和回执。
+文件下载使用 asset_id，服务端根据记录解析真实文件路径。
+"""
+
 from app.api.schemas import responses
 
 from fastapi import APIRouter, Depends
@@ -14,7 +21,16 @@ router = APIRouter(tags=["成品与发布"], dependencies=[Depends(current_opera
 
 @router.get("/releases/{release_id}/preview", summary="查看同一已审版本的两份完整成品", response_model=responses.Preview)
 async def preview(release_id: str, services: Services = Depends(get_services)):
-    """读取两种渠道的完整成品预览。"""
+    """
+    读取一份已审稿件对应的两个渠道成品。
+
+    Args:
+        release_id: 预览中两份渠道成品的组合编号。
+        services: 运行环境提供的业务服务集合。模拟模式使用内存实现。
+
+    Returns:
+        小红书图片和文案、公众号排版稿及各版本编号。
+    """
     return await services.publishing.preview(release_id)
 
 
@@ -32,7 +48,17 @@ async def publication(publication_id: str, services: Services = Depends(get_serv
 
 @router.post("/publications/{publication_id}/export", status_code=201, summary="导出 ZIP；不会调用任何自动发布接口", response_model=responses.Export)
 async def export(publication_id: str, operator: Operator = Depends(current_operator), services: Services = Depends(get_services)):
-    """生成可下载的手动发布素材包。"""
+    """
+    导出指定渠道的手动发布素材。
+
+    Args:
+        publication_id: 单个渠道的发布记录编号。
+        operator: 由身份依赖解析出的操作人及权限。
+        services: 运行环境提供的业务服务集合。模拟模式使用内存实现。
+
+    Returns:
+        ZIP 文件信息、下载地址及是否重复导出。
+    """
     result = await services.publishing.export(publication_id, operator.id)
     result["download_url"] = f"/api/v1/assets/{result['asset']['id']}/download"
     return result
@@ -40,7 +66,18 @@ async def export(publication_id: str, operator: Operator = Depends(current_opera
 
 @router.post("/publications/{publication_id}/backfill", summary="按渠道回填人工发布后的作品链接", response_model=responses.Publication)
 async def backfill(publication_id: str, data: BackfillInput, operator: Operator = Depends(current_operator), services: Services = Depends(get_services)):
-    """保存操作者手动发布后的作品链接。"""
+    """
+    保存手动发布的作品地址，校验链接和渠道是否匹配。
+
+    Args:
+        publication_id: 单个渠道的发布记录编号。
+        data: 经过接口模型校验的请求体。
+        operator: 由身份依赖解析出的操作人及权限。
+        services: 运行环境提供的业务服务集合。模拟模式使用内存实现。
+
+    Returns:
+        更新后的渠道发布记录。
+    """
     return await services.publishing.backfill(publication_id, data.url, operator.id)
 
 
@@ -64,10 +101,17 @@ async def replan(project_id: str, release_id: str, data: ReplanInput, operator: 
 
 @router.get("/assets/{asset_id}/download", summary="下载实际图片、HTML、Markdown 或 ZIP 文件")
 async def download(asset_id: str, runtime: Runtime = Depends(get_runtime)):
-    """读取导出文件并返回给客户端。"""
+    """
+    根据素材编号读取已登记的文件。
+
+    Args:
+        asset_id: 图片、排版稿或导出包的文件编号。
+        runtime: 当前进程的运行环境。
+
+    Returns:
+        供客户端下载的图片、排版稿或 ZIP 文件响应。
+    """
     asset = await runtime.services.publishing.get_asset(asset_id)
     storage = runtime.services.publishing.storage
     path = storage.resolve(asset["relative_path"])
     return FileResponse(path, media_type=asset["mime_type"], filename=path.name)
-"""发布接口，提供预览、计划、导出、回填和发布状态查询。"""
-

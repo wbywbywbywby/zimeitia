@@ -1,3 +1,9 @@
+"""
+业务服务集合。
+
+bootstrap.py 创建各个服务后把它们装入 Services，API 依赖和 LangGraph 节点通过这个对象访问服务。
+"""
+
 from dataclasses import dataclass
 
 from app.config import Settings
@@ -24,6 +30,3 @@ class Services:
     xhs: XiaohongshuService
     wechat: WechatService
     publishing: PublishingService
-
-"""集中创建业务服务，避免各接口重复拼装依赖。"""
-

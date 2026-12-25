@@ -1,3 +1,10 @@
+"""
+候选选题服务。
+
+生成时读取同品牌的历史标题，保存当前项目的新批次。
+运营提交选择时，按待办目标核对批次和题目。
+"""
+
 from typing import Any
 
 from psycopg.types.json import Jsonb
@@ -11,13 +18,29 @@ from app.infrastructure.models import LLM
 
 class TopicService(BaseService):
     def __init__(self, db, llm: LLM, reviews: ReviewService) -> None:
-        """执行“__init__”这一步业务逻辑。"""
+        """
+        绑定选题生成、批次持久化和待办登记所需的服务。
+
+        Args:
+            db: 业务数据库访问对象。
+            llm: 文本模型实现，支持离线模板或外部接口。
+            reviews: 待办和人工决定服务。
+        """
         super().__init__(db)
         self.llm = llm
         self.reviews = reviews
 
     async def propose(self, project_id: str, brief: dict[str, Any]) -> dict[str, Any]:
-        """保存一批候选选题并返回批次信息。"""
+        """
+        查询同品牌的历史选题，调用文本模型生成候选并保存新批次。
+
+        Args:
+            project_id: 本次创作任务的编号。
+            brief: 创作要求，包含栏目、物种、受众、写作要求等信息。
+
+        Returns:
+            新批次 topic_batch、待办 pending_action 和清空的 selected_topic_id。
+        """
         previous_rows = await self.db.fetch_all(
             "SELECT t.title FROM topics t JOIN topic_batches b ON b.id = t.batch_id JOIN projects p ON p.id = b.project_id WHERE p.brand_id = (SELECT brand_id FROM projects WHERE id = %s) ORDER BY t.created_at", (project_id,)
         )
@@ -59,7 +82,16 @@ class TopicService(BaseService):
         return result
 
     def validator(self, action: str, payload: dict[str, Any]):
-        """构造选题决定的检查函数。"""
+        """
+        构造选题决定的校验函数。
+
+        Args:
+            action: 本次操作的名称。
+            payload: 本次操作提交的字段。
+
+        Returns:
+            在待办事务内核对批次和题目的异步函数。
+        """
         async def validate(conn, task):
             """确认选择的选题确实属于当前待办批次。"""
             require(payload.get("batch_id") == task["target_id"], "stale_topic_batch", "批次已更换，请刷新后重试")
@@ -70,6 +102,3 @@ class TopicService(BaseService):
                 require(await cursor.fetchone() is not None, "topic_not_in_batch", "所选题目不属于当前批次")
             return payload
         return validate
-
-"""保存候选选题，并处理操作者对选题的选择。"""
-

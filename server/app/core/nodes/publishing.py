@@ -1,3 +1,10 @@
+"""
+发布预览、确认与登记节点。
+
+图在发布记录登记后结束。手动导出和链接回填由接口处理，
+自动发布的执行和回执跟踪由发布服务负责。
+"""
+
 from langgraph.types import interrupt
 
 from app.core.errors import require
@@ -6,7 +13,16 @@ from app.core.state import AgentState
 
 
 async def prepare_preview(state: AgentState, services: Services):
-    """把两渠道成品组成一个版本一致的发布预览。"""
+    """
+    检查两个渠道均已就绪，建立成品组合并创建预览待办。
+
+    Args:
+        state: 当前已审版本、两渠道成品和发布计划等工作流数据。
+        services: 运行环境提供的业务服务集合。模拟模式使用内存实现。
+
+    Returns:
+        成品组合编号 release_id 和待办 pending_action。
+    """
     require(state["generation_status"] == "all_ready", "outputs_not_ready", "成品未全部就绪")
     release, pending = await services.publishing.prepare_release(
         state["project_id"], state["approved_version_id"], state["xhs_result"], state["wechat_result"]
@@ -15,7 +31,17 @@ async def prepare_preview(state: AgentState, services: Services):
 
 
 async def review_release(state: AgentState, services: Services):
-    """创建发布待办并等待操作者选择发布方式。"""
+    """
+    暂停等待运营选择手动导出或确认自动发布。
+
+    Args:
+        state: 当前已审版本、两渠道成品和发布计划等工作流数据。
+        services: 运行环境提供的业务服务集合。模拟模式使用内存实现。
+
+    Returns:
+        发布计划、自动发布确认记录和清空的待办。手动方式的确认记录为空。
+    """
+    # 预览待办已由 prepare_preview 创建，运营确认后才生成发布计划。
     decision = interrupt({"review_task_id": state["pending_action"]["id"], "type": "release_preview", "release_id": state["release_id"]})
     require(decision.get("release_id") == state["release_id"] and decision["action"] in {"manual", "auto"}, "stale_release", "发布决定不属于当前成品组合")
     plan, confirmation = await services.publishing.create_plan(state["project_id"], state["release_id"], decision)
@@ -23,11 +49,17 @@ async def review_release(state: AgentState, services: Services):
 
 
 async def register_publications(state: AgentState, services: Services):
-    """根据确认的计划建立发布记录和后台任务。"""
+    """
+    按已确认的计划登记各渠道发布记录。
+
+    Args:
+        state: 当前已审版本、两渠道成品和发布计划等工作流数据。
+        services: 运行环境提供的业务服务集合。模拟模式使用内存实现。
+
+    Returns:
+        按渠道索引的发布编号 publication_ids。
+    """
     ids = await services.publishing.register(
         state["project_id"], state["release_id"], state["publish_plan"], state.get("publish_confirmation")
     )
     return {"publication_ids": ids}
-
-"""工作流节点：准备成品预览，并等待操作者决定发布方式。"""
-

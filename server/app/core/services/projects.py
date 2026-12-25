@@ -1,3 +1,9 @@
+"""
+项目、品牌及进度查询服务。
+
+一次创作对应一个项目和一条工作流线程。项目可以引用已有品牌，并保存创建时的配置快照。
+"""
+
 from typing import Any
 
 from psycopg.types.json import Jsonb
@@ -9,14 +15,33 @@ from app.core.services.base import BaseService
 
 class ProjectService(BaseService):
     def __init__(self, db, publisher_provider: str = "test"):
-        """执行“__init__”这一步业务逻辑。"""
+        """
+        保存数据库连接和发布模式。
+
+        Args:
+            db: 业务数据库访问对象。
+            publisher_provider: 发布器类型，决定新品牌是否初始化测试账号。
+        """
         super().__init__(db)
         self.publisher_provider = publisher_provider
 
     async def create(self, brief: dict[str, Any], brand_name: str, brand_id: str | None = None) -> dict[str, Any]:
-        """创建项目、工作流运行记录和第一条后台任务。"""
+        """
+        创建创作项目，登记工作流和第一条后台任务。
+
+        指定品牌编号时复用已有品牌。新建品牌且使用测试发布器时添加两个测试账号。
+
+        Args:
+            brief: 创作要求，包含栏目、物种、受众、写作要求等信息。
+            brand_name: 新品牌的名称。
+            brand_id: 品牌编号。
+
+        Returns:
+            品牌、项目、线程及启动任务编号，初始状态为 queued。
+        """
         project_id = new_id("proj")
         new_brand = brand_id is None
+        # 可选的已有品牌编号，省略时创建新品牌。
         brand_id = brand_id or new_id("brand")
         thread_id = new_id("thread")
         job_id = new_id("job")
@@ -66,7 +91,15 @@ class ProjectService(BaseService):
         )
 
     async def get(self, project_id: str) -> dict[str, Any]:
-        """读取项目详情，不存在时返回业务错误。"""
+        """
+        组合项目状态、当前待办、最新稿件和成品预览信息。
+
+        Args:
+            project_id: 本次创作任务的编号。
+
+        Returns:
+            用于进度查询的项目字典，包括当前可执行的操作。
+        """
         project = await self.db.fetch_one(
             "SELECT p.*, b.name AS brand_name, w.thread_id, w.status AS workflow_status, w.last_error "
             "FROM projects p JOIN brands b ON b.id = p.brand_id JOIN workflow_runs w ON w.project_id = p.id WHERE p.id = %s",
@@ -120,6 +153,3 @@ class ProjectService(BaseService):
         return await self.db.fetch_all(
             "SELECT * FROM channel_products WHERE project_id = %s ORDER BY created_at, channel, version_no", (project_id,)
         )
-
-"""管理品牌和创作项目的创建、读取及状态查询。"""
-

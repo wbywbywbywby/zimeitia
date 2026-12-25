@@ -1,3 +1,10 @@
+"""
+后台任务执行入口。
+
+Worker 轮询 PostgreSQL 的 jobs 表。工作流任务负责开始、恢复和重新预览，
+自动发布任务负责单个渠道的发送和回执处理。
+"""
+
 import argparse
 import asyncio
 
@@ -5,7 +12,19 @@ from app.bootstrap import create_runtime
 
 
 async def execute_claimed_job(runtime, job, *, raise_on_failure: bool = True) -> bool:
-    """执行已领取的工作流任务或平台发布任务。"""
+    """
+    执行一条已领取的任务。
+
+    先核对领取次数并锁定记录，同一工作流线程串行执行。失败时由队列决定是否重试。
+
+    Args:
+        runtime: 当前进程的运行环境。
+        job: 已领取的后台任务及其执行次数。
+        raise_on_failure: 记录任务失败后是否继续向调用方抛出异常。
+
+    Returns:
+        已处理该次领取返回 True，领取记录过期则返回 False。任务失败且要求抛错时传播原异常。
+    """
     failure = None
     async with runtime.db.transaction() as conn:
         # 领取记录中的尝试次数也要匹配，过期 Worker 就不能再执行这条任务。
@@ -39,13 +58,22 @@ async def execute_claimed_job(runtime, job, *, raise_on_failure: bool = True) ->
             print(f"job {job['id']} failed: {exc}", flush=True)
             if raise_on_failure:
                 failure = exc
+    # 在事务提交后再向外抛错，确保失败状态或重试安排已经保存。
     if failure is not None:
         raise failure
     return True
 
 
 async def run_worker(*, once: bool = False, drain: bool = False) -> None:
-    """持续领取和处理后台任务，直到按配置退出。"""
+    """
+    启动后台轮询并在退出时关闭运行环境。
+
+    默认持续运行。命令行可通过 --once 或 --drain 限制执行范围。
+
+    Args:
+        once: 是否只处理一次成功领取的任务。
+        drain: 是否在没有可领取任务时退出。
+    """
     runtime = await create_runtime()
     print("worker started; polling PostgreSQL jobs", flush=True)
     try:
@@ -70,5 +98,3 @@ if __name__ == "__main__":
     parser.add_argument("--drain", action="store_true", help="process queued jobs until the queue is empty")
     args = parser.parse_args()
     asyncio.run(run_worker(once=args.once, drain=args.drain))
-"""后台 Worker 领取任务，并驱动工作流或渠道发布。"""
-

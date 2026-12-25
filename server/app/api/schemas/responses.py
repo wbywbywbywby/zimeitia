@@ -1,3 +1,9 @@
+"""
+查询、发布和错误响应模型。
+
+各接口在路由声明中指定 response_model。列表统一使用 items，项目进度包含待办和版本摘要。
+"""
+
 from typing import Generic, TypeVar
 
 from pydantic import BaseModel, ConfigDict
@@ -40,6 +46,7 @@ class Release(Record):
     wechat_product_id: str
 
 
+# 进度页通过 pending_action 和 allowed_actions 确定当前能提交什么操作。
 class Progress(Record):
     brand_id: str
     thread_id: str
@@ -98,6 +105,7 @@ class Job(Record):
     attempts: int
 
 
+# 单个渠道的发布状态。手动回填链接和平台任务号分别对应不同发布方式。
 class Publication(Record):
     channel: str
     mode: str
@@ -109,6 +117,7 @@ class Publication(Record):
     error: dict | None
 
 
+# 同一 release_id 下的两份渠道成品，供运营核对发布内容。
 class Preview(Release):
     xhs: dict
     wechat: dict
@@ -136,5 +145,3 @@ class Failure(BaseModel):
 
 class ErrorResponse(BaseModel):
     error: Failure
-"""定义 API 返回的数据形状，保证不同接口的输出格式一致。"""
-

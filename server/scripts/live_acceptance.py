@@ -1,4 +1,9 @@
-"""Live acceptance: real HTTP API process + real Worker process + PostgreSQL."""
+"""
+HTTP 端到端验收脚本。
+
+连接已经运行的服务，要求使用测试发布器。验证选题、退稿、修订、批准、双渠道预览、
+手动导出及单个渠道回填。可通过 ACCEPTANCE_BASE_URL 指定测试地址。
+"""
 
 import asyncio
 import io
@@ -15,6 +20,18 @@ HEADERS = {"X-Operator-Id": "acceptance-operator"}
 
 
 async def wait_for(client: httpx.AsyncClient, project_id: str, task_type: str, timeout: float = 90.0) -> dict:
+    """
+    轮询项目进度，等待指定类型的人工待办。
+
+    Args:
+        client: 用于访问服务端的异步 HTTP 客户端。
+        project_id: 本次创作任务的编号。
+        task_type: 待办类型，决定客户端要展示的操作。
+        timeout: 最长等待秒数。
+
+    Returns:
+        当前项目状态，超过时限时抛出断言错误。
+    """
     deadline = asyncio.get_event_loop().time() + timeout
     while asyncio.get_event_loop().time() < deadline:
         state = (await client.get(f"/api/v1/projects/{project_id}")).json()
@@ -26,6 +43,17 @@ async def wait_for(client: httpx.AsyncClient, project_id: str, task_type: str, t
 
 
 async def wait_publications(client: httpx.AsyncClient, project_id: str, count: int) -> list[dict]:
+    """
+    等待发布记录登记完成。
+
+    Args:
+        client: 用于访问服务端的异步 HTTP 客户端。
+        project_id: 本次创作任务的编号。
+        count: 预期的发布记录数量。
+
+    Returns:
+        达到预期数量的渠道发布记录列表。
+    """
     deadline = asyncio.get_event_loop().time() + 90
     while asyncio.get_event_loop().time() < deadline:
         items = (await client.get(f"/api/v1/projects/{project_id}/publications")).json()["items"]
@@ -36,6 +64,12 @@ async def wait_publications(client: httpx.AsyncClient, project_id: str, count: i
 
 
 async def main() -> int:
+    """
+    通过 HTTP 执行完整的手动发布验收。
+
+    Returns:
+        验收成功时返回 0，未满足预期时抛出断言错误。
+    """
     async with httpx.AsyncClient(base_url=BASE, headers=HEADERS, timeout=30, trust_env=False) as client:
         health = await client.get("/health")
         assert health.status_code == 200, health.text
