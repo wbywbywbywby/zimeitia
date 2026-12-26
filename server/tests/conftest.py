@@ -55,7 +55,6 @@ async def client(runtime: Runtime) -> AsyncIterator[httpx.AsyncClient]:
 async def create_project(client: httpx.AsyncClient, **brief_overrides) -> str:
     brief = {
         "brand_config_version": "brand-v1",
-        "column": "科学养宠知识",
         "species": "猫",
         "audience": "第一次养猫的运营读者",
         "requirements": "第一次带猫出门，航空箱里该放什么",

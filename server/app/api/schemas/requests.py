@@ -58,7 +58,6 @@ class SourceInput(InputModel):
 
 class BriefInput(InputModel):
     brand_config_version: str = Field(min_length=1)
-    column: Literal["科学养宠知识", "宠物健康科普", "宠物行为与训练", "宠物营养与饮食", "宠物用品与产品测评", "宠物生活方式", "宠物行业动态"]
     species: str = Field(min_length=1)
     pet_appearance: str | None = Field(default=None, min_length=1, max_length=240)
     audience: str = Field(min_length=1)

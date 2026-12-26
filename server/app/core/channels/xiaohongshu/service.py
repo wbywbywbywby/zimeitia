@@ -55,7 +55,7 @@ class XiaohongshuService(BaseService):
         Args:
             project_id: 本次创作任务的编号。
             brand_id: 品牌编号。
-            brief: 创作要求，包含栏目、物种、受众、写作要求等信息。
+            brief: 创作要求，包含物种、受众、写作要求等信息。
             approved_version_id: 已批准的稿件版本编号。
             check_result: 与稿件和资料版本对应的核查结果。
             previous: 同一已审版本上次生成的结果，供失败页重试时复用。

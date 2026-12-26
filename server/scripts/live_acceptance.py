@@ -79,7 +79,7 @@ async def main() -> int:
         response = await client.post("/api/v1/projects", json={
             "brand_name": "线上验收品牌",
             "brief": {
-                "brand_config_version": "brand-v1", "column": "科学养宠知识", "species": "猫",
+                "brand_config_version": "brand-v1", "species": "猫",
                 "audience": "第一次养猫的运营读者", "requirements": "第一次带猫出门，航空箱里该放什么",
             },
         })

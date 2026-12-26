@@ -3,7 +3,7 @@
 import re
 from typing import Any
 
-from app.core.clinical import DISCLAIMER, is_clinical
+from app.core.clinical import DISCLAIMER, HEALTH_TOPIC, is_clinical
 from app.core.errors import require
 
 
@@ -17,15 +17,13 @@ def _has_text(value: Any) -> bool:
 
 
 def needs_health_notice(manuscript: dict[str, Any], brief: dict[str, Any] | None = None) -> bool:
-    """栏目本身不改变风险。保留明确健康主题已审稿中的就医边界。"""
+    """根据主张、正文和选题保留健康内容的就医边界。"""
     if any(claim.get("risk") == "medical" for claim in manuscript.get("claims", [])):
         return True
-    if BOUNDARY in manuscript["body"]:
+    if BOUNDARY in manuscript["body"] or WHEN_TO_SEEK_CARE.search(manuscript["body"]):
         return True
-    if not brief or brief.get("column") != "宠物健康科普":
-        return False
-    subject = f"{manuscript.get('title', '')} {brief.get('requirements', '')}"
-    return bool(re.search(r"健康检查|体检|就医|就诊|疾病|症状|不适|疫苗|驱虫|呕吐|腹泻", subject))
+    subject = f"{manuscript.get('title', '')} {(brief or {}).get('requirements', '')}"
+    return bool(HEALTH_TOPIC.search(subject))
 
 
 def _valid_visual(card: dict[str, Any]) -> bool:

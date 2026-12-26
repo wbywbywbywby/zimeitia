@@ -87,7 +87,7 @@ class EvidenceService(BaseService):
 
         Args:
             project_id: 本次创作任务的编号。
-            brief: 创作要求，包含栏目、物种、受众、写作要求等信息。
+            brief: 创作要求，包含物种、受众、写作要求等信息。
 
         Returns:
             初始资料集编号。
@@ -131,7 +131,7 @@ class EvidenceService(BaseService):
             project_id: 本次创作任务的编号。
             draft_id: 当前稿件版本编号。
             source_set_id: 稿件所用的资料集版本编号。
-            brief: 创作要求，包含栏目、物种、受众、写作要求等信息。
+            brief: 创作要求，包含物种、受众、写作要求等信息。
 
         Returns:
             核查结果、对应的审稿待办和清空的旧决定。

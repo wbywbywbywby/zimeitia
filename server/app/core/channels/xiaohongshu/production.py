@@ -29,7 +29,7 @@ class CardBatch:
         hint = f"已核验依据 {self.evidence_count} 条 · 详见公众号原文" if self.evidence_count else ""
         png, metadata = await renderer.render_card(
             card, species, self.brand.get("name") or "宠物研究所",
-            character=character or "", column=self.brief.get("column", ""),
+            character=character or "",
             medical=self.medical, evidence_hint=hint, page_count=len(self.plan["cards"]),
         )
         return png, {**metadata, "title": card["title"], "source_excerpt": card["source_excerpt"]}

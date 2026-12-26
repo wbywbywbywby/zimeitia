@@ -12,7 +12,7 @@ from typing import Any, Protocol
 import httpx
 
 from app.config import Settings
-from app.core.clinical import strip_generic_advice
+from app.core.clinical import HEALTH_TOPIC, strip_generic_advice
 from app.core.errors import DomainError
 from app.core.prompts.editor import EDITOR_SYSTEM
 from app.core.prompts.topics import GENERATE_TOPICS
@@ -85,7 +85,7 @@ class LocalLLM:
         根据创作要求选择候选模板，同名历史标题追加新视角编号。
 
         Args:
-            brief: 创作要求，包含栏目、物种、受众、写作要求等信息。
+            brief: 创作要求，包含物种、受众、写作要求等信息。
             previous_titles: 同一品牌历次生成过的标题。
             batch_no: 当前项目的候选批次序号。
 
@@ -93,23 +93,22 @@ class LocalLLM:
             三个候选题，分别包含标题、角度和推荐理由。
         """
         species = brief.get("species", "猫")
-        column = brief.get("column", "科学养宠知识")
         requirements = brief.get("requirements", "")
-        if "航空箱" in requirements or "出门" in requirements:
-            candidates = [
-                (f"第一次带{species}出门，航空箱里该放什么？", "从安全、气味和减负三个角度列清单", "场景具体，便于制作实用的收藏型内容"),
-                (f"{species}进入航空箱前，怎样循序渐近地适应？", "拆成熟悉气味、主动探索和短时练习", "步骤清晰，能减少强行装箱带来的应激"),
-                (f"带{species}出门时，哪些常见做法看似省心却有风险？", "纠正常见误区并解释替代方案", "反差角度有助于提升阅读与讨论"),
-            ]
-        elif column == "宠物健康科普":
+        if HEALTH_TOPIC.search(requirements):
             candidates = [
                 (f"{species}出现不适时，哪些信息值得先记录？", "区分观察记录与疾病诊断", "既提供实用方法，也守住诊疗边界"),
                 (f"带{species}就诊前，如何整理一份清楚的病史？", "按时间线梳理症状、饮食和用药", "能帮助运营产出可靠的就医准备指南"),
                 (f"{species}健康科普里的适用条件为什么重要？", "解释物种、年龄和个体差异", "适合建立品牌的严谨科普形象"),
             ]
+        elif "航空箱" in requirements or "出门" in requirements:
+            candidates = [
+                (f"第一次带{species}出门，航空箱里该放什么？", "从安全、气味和减负三个角度列清单", "场景具体，便于制作实用的收藏型内容"),
+                (f"{species}进入航空箱前，怎样循序渐近地适应？", "拆成熟悉气味、主动探索和短时练习", "步骤清晰，能减少强行装箱带来的应激"),
+                (f"带{species}出门时，哪些常见做法看似省心却有风险？", "纠正常见误区并解释替代方案", "反差角度有助于提升阅读与讨论"),
+            ]
         else:
             candidates = [
-                (f"{species}日常照护中，最值得建立的三个习惯", "围绕{column}拆解可执行的小步骤", "门槛低，适合新养宠人群收藏"),
+                (f"{species}日常照护中，最值得建立的三个习惯", "把日常照护拆成容易坚持的小步骤", "门槛低，适合新养宠人群收藏"),
                 (f"关于{species}的常见误区，哪些细节容易被忽略？", "用生活场景解释原因和替代做法", "兼顾阅读趣味与实用信息"),
                 (f"如何判断一件{species}用品是否适合自家情况？", "从物种、年龄和使用场景给出选择框架", "避免绝对化推荐，贴近真实决策"),
             ]
@@ -131,7 +130,7 @@ class LocalLLM:
         生成离线示例文章。提供父稿时在原稿基础上补充修改意见。
 
         Args:
-            brief: 创作要求，包含栏目、物种、受众、写作要求等信息。
+            brief: 创作要求，包含物种、受众、写作要求等信息。
             topic: 本次选中的候选题，包括标题和切入角度。
             feedback: 改稿意见，首次写稿时为空。
             parent: 改稿时使用的父稿及其内容，写初稿时为空。
@@ -200,7 +199,7 @@ class LocalLLM:
         根据正文标题和段落规划封面、摘要卡与配套文案。
 
         Args:
-            brief: 创作要求，包含栏目、物种、受众、写作要求等信息。
+            brief: 创作要求，包含物种、受众、写作要求等信息。
             manuscript: 当前稿件，包含标题、正文和主张。
 
         Returns:
@@ -250,6 +249,9 @@ class OpenAICompatibleLLM:
         Returns:
             模型生成的结构化结果，由具体任务方法读取所需字段。
         """
+        fields = ("brand_config_version", "species", "pet_appearance", "audience", "requirements", "tone", "references")
+        brief = payload["brief"]
+        payload = {**payload, "brief": {key: brief[key] for key in fields if key in brief}}
         request = {
             "model": self.model,
             "temperature": 0 if self.deepseek else 0.4,
@@ -300,7 +302,7 @@ class OpenAICompatibleLLM:
         调用选题提示词，传入历史标题与当前批次。
 
         Args:
-            brief: 创作要求，包含栏目、物种、受众、写作要求等信息。
+            brief: 创作要求，包含物种、受众、写作要求等信息。
             previous_titles: 同一品牌历次生成过的标题。
             batch_no: 当前项目的候选批次序号。
 
@@ -320,7 +322,7 @@ class OpenAICompatibleLLM:
         调用长文提示词。改稿时同时传入旧稿和意见。
 
         Args:
-            brief: 创作要求，包含栏目、物种、受众、写作要求等信息。
+            brief: 创作要求，包含物种、受众、写作要求等信息。
             topic: 本次选中的候选题，包括标题和切入角度。
             feedback: 改稿意见，首次写稿时为空。
             parent: 改稿时使用的父稿及其内容，写初稿时为空。
@@ -343,7 +345,7 @@ class OpenAICompatibleLLM:
         调用小红书提示词，为已审正文规划图文内容。
 
         Args:
-            brief: 创作要求，包含栏目、物种、受众、写作要求等信息。
+            brief: 创作要求，包含物种、受众、写作要求等信息。
             manuscript: 当前稿件，包含标题、正文和主张。
 
         Returns:

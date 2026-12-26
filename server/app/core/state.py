@@ -45,7 +45,7 @@ def initial_state(project_id: str, brief: dict[str, Any]) -> AgentState:
 
     Args:
         project_id: 本次创作任务的编号。
-        brief: 创作要求，包含栏目、物种、受众、写作要求等信息。
+        brief: 创作要求，包含物种、受众、写作要求等信息。
 
     Returns:
         包含 17 个字段的状态字典，尚未生成的内容为空。

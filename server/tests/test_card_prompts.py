@@ -63,11 +63,12 @@ def test_prompt_uses_only_visual_brief_and_fixed_appearance():
 
 def test_prompt_adds_safety_constraints_for_health_and_products():
     card = make_card("summary")
-    for prompt in (build_image_prompt(card, CHARACTER, "宠物健康科普"),
-                   build_image_prompt(card, CHARACTER, medical=True)):
-        assert "避免注射、喂药、手术和诊断场景" in prompt
-    supplies = build_image_prompt(card, CHARACTER, "宠物用品与产品测评")
-    assert "无品牌通用器物" in supplies and "不画带品牌包装" in supplies
+    ordinary = build_image_prompt(card, CHARACTER)
+    medical = build_image_prompt(card, CHARACTER, medical=True)
+    assert "避免注射、喂药、手术和诊断场景" in medical
+    assert "避免注射" not in ordinary
+    for prompt in (ordinary, medical):
+        assert "无品牌通用器物" in prompt and "不画带品牌包装" in prompt
 
 
 @pytest.mark.asyncio

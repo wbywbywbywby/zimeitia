@@ -10,7 +10,7 @@ from conftest import approve_current, create_project, drain_worker, progress, se
 
 @pytest.mark.parametrize("missing", ["locator", "scope"])
 async def test_incomplete_evidence_blocks_both_services(client, runtime, missing):
-    project = await create_project(client, column="宠物健康科普", requirements="疫苗接种间隔")
+    project = await create_project(client, requirements="疫苗接种间隔")
     await drain_worker(runtime)
     await select_first_topic(client, runtime, project)
     draft = (await client.get(f"/api/v1/projects/{project}/manuscripts")).json()["items"][0]
@@ -43,7 +43,7 @@ async def test_incomplete_evidence_blocks_both_services(client, runtime, missing
 
 
 async def test_conflict_blocks_current_claim_and_revised_claim_needs_new_evidence(client, runtime):
-    project = await create_project(client, column="宠物健康科普", requirements="疫苗接种间隔")
+    project = await create_project(client, requirements="疫苗接种间隔")
     await drain_worker(runtime)
     await select_first_topic(client, runtime, project)
     draft = (await client.get(f"/api/v1/projects/{project}/manuscripts")).json()["items"][0]
@@ -59,7 +59,7 @@ async def test_conflict_blocks_current_claim_and_revised_claim_needs_new_evidenc
     current = await service.supplement(project, draft["id"], current, [conflict])
     checked = await service.verify(project, draft["id"], current, {"species": "猫"})
     assert "conflicting_evidence" in [i["code"] for i in checked["check_result"]["issues"]]
-    newer = await runtime.services.manuscripts.write(project, {"species": "猫", "column": "宠物健康科普", "requirements": "疫苗接种间隔"}, {"title": "疫苗接种间隔"}, current,
+    newer = await runtime.services.manuscripts.write(project, {"species": "猫", "requirements": "疫苗接种间隔"}, {"title": "疫苗接种间隔"}, current,
                                                       parent_id=draft["id"], feedback="补充描述")
     checked = await service.verify(project, newer["id"], current, {"species": "猫"})
     assert "missing_verified_veterinary_evidence" in [i["code"] for i in checked["check_result"]["issues"]]

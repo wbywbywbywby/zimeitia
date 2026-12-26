@@ -75,7 +75,7 @@ class ProjectService(BaseService):
         指定品牌编号时复用已有品牌。新建品牌且使用测试发布器时添加两个测试账号。
 
         Args:
-            brief: 创作要求，包含栏目、物种、受众、写作要求等信息。
+            brief: 创作要求，包含物种、受众、写作要求等信息。
             brand_name: 新品牌的名称。
             brand_id: 品牌编号。
 

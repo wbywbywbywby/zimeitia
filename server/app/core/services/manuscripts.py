@@ -96,7 +96,7 @@ class ManuscriptService(BaseService):
 
         Args:
             project_id: 本次创作任务的编号。
-            brief: 创作要求，包含栏目、物种、受众、写作要求等信息。
+            brief: 创作要求，包含物种、受众、写作要求等信息。
             topic: 本次选中的候选题，包括标题和切入角度。
             source_set_id: 稿件所用的资料集版本编号。
             parent_id: 改稿时使用的父稿编号，初稿为空。

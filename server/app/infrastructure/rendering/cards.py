@@ -109,14 +109,14 @@ class CardRenderer:
             await self.generator.client.aclose()
 
     async def render_card(self, card: dict[str, Any], species: str, project_label: str = "宠物研究所", *,
-                          character: str = "", column: str = "", medical: bool = False,
+                          character: str = "", medical: bool = False,
                           evidence_hint: str = "", page_count: int | None = None) -> tuple[bytes, dict[str, Any]]:
         """先检查排版，再按画面简报生成配图。排版失败不消耗生图额度。"""
         if not character:
             character = self.pet_appearances.get(species) or (
                 "奶油色虎斑猫，戴浅绿色项圈" if "猫" in species else f"{species}，戴浅绿色项圈"
             )
-        prompt = build_image_prompt(card, character, column, medical=medical)
+        prompt = build_image_prompt(card, character, medical=medical)
         if not self.generator:
             content, metadata = self.render(card, project_label, evidence_hint=evidence_hint, page_count=page_count)
             metadata["image_prompt"] = prompt

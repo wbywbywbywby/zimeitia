@@ -2,8 +2,8 @@ from app.core.services.manuscripts import normalize_claims, prepare_draft
 from app.infrastructure.models import LocalLLM
 
 
-async def test_health_column_and_care_content_need_no_evidence():
-    brief = {"column": "宠物健康科普", "requirements": "日常健康检查，整理疫苗接种记录"}
+async def test_health_check_and_vaccine_records_need_no_evidence():
+    brief = {"requirements": "日常健康检查，整理疫苗接种记录"}
     draft = await LocalLLM().write_draft(brief, {"title": "养猫的健康习惯"})
     claims = normalize_claims(draft["body"], draft["claims"])
     assert all(claim["risk"] == "general" for claim in claims)

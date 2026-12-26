@@ -45,7 +45,7 @@ class WorkflowRunner:
         Args:
             project_id: 本次创作任务的编号。
             thread_id: 工作流线程编号，用于读取原来的检查点。
-            brief: 创作要求，包含栏目、物种、受众、写作要求等信息。
+            brief: 创作要求，包含物种、受众、写作要求等信息。
 
         Returns:
             执行到下一个人工暂停点或结束时的工作流状态。

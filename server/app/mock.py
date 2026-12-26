@@ -34,7 +34,6 @@ from app.infrastructure.storage import FileStorage
 
 DEMO_BRIEF = {
     "brand_config_version": "demo-v1",
-    "column": "科学养宠知识",
     "species": "猫",
     "audience": "第一次养猫的读者",
     "requirements": "第一次带猫出门，航空箱里该放什么",
@@ -543,7 +542,7 @@ class MockChannel(MockService):
         Args:
             project_id: 本次创作任务的编号。
             brand_id: 品牌编号。
-            brief: 创作要求，包含栏目、物种、受众、写作要求等信息。
+            brief: 创作要求，包含物种、受众、写作要求等信息。
             approved_version_id: 已批准的稿件版本编号。
             check_result: 与稿件和资料版本对应的核查结果。
             previous: 同一已审版本的上一次结果，重试时复用成功页。

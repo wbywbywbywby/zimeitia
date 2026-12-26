@@ -49,7 +49,7 @@ class TopicService(BaseService):
 
         Args:
             project_id: 本次创作任务的编号。
-            brief: 创作要求，包含栏目、物种、受众、写作要求等信息。
+            brief: 创作要求，包含物种、受众、写作要求等信息。
 
         Returns:
             新批次 topic_batch、待办 pending_action 和清空的 selected_topic_id。

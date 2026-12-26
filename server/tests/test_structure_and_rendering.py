@@ -4,7 +4,7 @@ import pytest
 from PIL import Image
 
 from app.core.graph import NODE_FUNCTIONS
-from app.core.channels.xiaohongshu.planning import validate_plan
+from app.core.channels.xiaohongshu.planning import needs_health_notice, validate_plan
 from app.core.state import AgentState
 from app.infrastructure.models import LocalLLM
 from app.infrastructure.rendering import CardRenderer
@@ -29,7 +29,7 @@ def test_state_and_graph_follow_architecture_contract():
 @pytest.mark.asyncio
 async def test_offline_model_creates_five_openable_chinese_cards():
     llm = LocalLLM()
-    brief = {"column": "科学养宠知识", "species": "猫", "requirements": "航空箱出门", "audience": "新手"}
+    brief = {"species": "猫", "requirements": "航空箱出门", "audience": "新手"}
     topics = await llm.generate_topics(brief, [], 1)
     manuscript = await llm.write_draft(brief, topics[0])
     plan = await llm.plan_xhs(brief, manuscript)
@@ -54,9 +54,18 @@ async def test_offline_model_creates_five_openable_chinese_cards():
         assert metadata["text_overflow"] is False
 
 
+def test_health_notice_triggers_independently():
+    ordinary = {"title": "日常照护", "body": "准备饮水。"}
+    assert not needs_health_notice(ordinary)
+    assert needs_health_notice({**ordinary, "claims": [{"risk": "medical"}]})
+    assert needs_health_notice({**ordinary, "body": "本文不能替代专业兽医诊疗。"})
+    assert needs_health_notice({**ordinary, "title": "猫咪体检准备"})
+    assert needs_health_notice(ordinary, {"requirements": "整理驱虫记录"})
+
+
 async def test_health_plan_keeps_approved_claim_and_care_notice():
     llm = LocalLLM()
-    brief = {"column": "宠物健康科普", "species": "猫", "requirements": "疫苗接种间隔"}
+    brief = {"species": "猫", "requirements": "疫苗接种间隔"}
     manuscript = await llm.write_draft(brief, {"title": "疫苗接种间隔"})
     plan = await llm.plan_xhs(brief, manuscript)
     assert not validate_plan(plan, manuscript, brief)

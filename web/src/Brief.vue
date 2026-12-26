@@ -5,7 +5,6 @@ import { api, storage } from './api'
 
 const props = defineProps({ busy: Boolean, mock: Boolean, brands: Array })
 const emit = defineEmits(['create', 'error'])
-const columns = ['科学养宠知识','宠物健康科普','宠物行为与训练','宠物营养与饮食','宠物用品与产品测评','宠物生活方式','宠物行业动态']
 const brandId = ref('')
 const brand = ref('宠物研究所')
 const appearance = ref('')
@@ -49,7 +48,7 @@ watch(() => props.brands, brands => {
   }
 }, { immediate: true })
 const brief = ref({
-  brand_config_version: 'demo-v1', column: columns[0], species: '猫',
+  brand_config_version: 'demo-v1', species: '猫',
   audience: '第一次养猫的读者', requirements: '', tone: '温和、清楚、不制造焦虑'
 })
 
@@ -94,7 +93,6 @@ function submit() {
           <option value="">新建品牌</option>
         </select>
       </label>
-      <label>栏目<select id="column" v-model="brief.column"><option v-for="column in columns" :key="column">{{ column }}</option></select></label>
       <label v-if="!brandId">新品牌名称<input id="brand-name" v-model.trim="brand" required></label>
       <label>物种<input id="species" v-model.trim="brief.species" required></label>
       <label>目标读者<input id="audience" v-model.trim="brief.audience" required></label>

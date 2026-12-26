@@ -6,7 +6,7 @@ async def test_personal_keys_and_brand_scope(client, runtime):
         "editor": {"key": "editor-test-key", "role": "operator", "brand_ids": []},
         "reviewer": {"key": "reviewer-test-key", "role": "veterinary"},
     }).operator_keys
-    brief = {"brand_config_version": "v1", "column": "宠物健康科普", "species": "猫",
+    brief = {"brand_config_version": "v1", "species": "猫",
              "audience": "新手", "requirements": "准备清单"}
     url = "/api/v1/projects"
     forged = {"X-Operator-Id": "reviewer", "X-API-Key": "editor-test-key"}
