@@ -1,0 +1,138 @@
+:root {
+  font: 15px/1.6 "Inter", "Microsoft YaHei UI", "PingFang SC", sans-serif;
+  --ink: #212c30;
+  --accent: #126b60;
+  --line: #dfe5e5;
+  color: var(--ink);
+  background: #f6f8f8;
+}
+* { box-sizing: border-box }
+body, p, h2, h3 { margin: 0 }
+h2 { font-size: 21px; font-weight: 650 }
+h3 { font-size: 16px; font-weight: 600 }
+small, .muted { color: #687579; font-size: 14px }
+.ok { color: var(--accent) }
+.warn, .required { color: #b34e2c }
+svg { width: 18px; height: 18px; flex: none; stroke-width: 1.8 }
+button, input, select, textarea { color: inherit; font: inherit }
+button, .button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 0 16px;
+  height: 40px;
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-size: 14px;
+  font-weight: 550;
+  cursor: pointer;
+  text-decoration: none;
+  white-space: nowrap;
+}
+button:hover:not(:disabled), .button:hover { color: var(--accent); background: #f0f7f5 }
+button:disabled { opacity: .5; cursor: default }
+.primary { background: var(--accent); color: white; border-color: transparent }
+.primary:hover:not(:disabled), .button.primary:hover { background: #0b574e; color: white }
+.ghost { background: transparent; border: 0; padding: 0 8px; color: var(--accent) }
+.row, .actions { display: flex; align-items: center; gap: 12px }
+.between { justify-content: space-between }
+.actions { justify-content: flex-end; padding-top: 22px; border-top: 1px solid var(--line); margin-top: 24px }
+.grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px 24px }
+label { display: block; font-size: 14px; font-weight: 550 }
+input, select, textarea {
+  display: block;
+  width: 100%;
+  border: 1px solid #d6dede;
+  border-radius: 8px;
+  padding: 10px 13px;
+  font-size: 15px;
+  font-weight: 400;
+  background: white;
+  margin-top: 7px;
+}
+input[type=checkbox] { width: 16px; height: 16px; margin-top: 4px; accent-color: var(--accent) }
+input:focus, select:focus, textarea:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px #126b6015 }
+textarea { resize: vertical; line-height: 1.75 }
+::placeholder { color: #899497 }
+.layout { display: grid; grid-template-columns: 254px minmax(0, 1fr); min-height: 100vh }
+.collapsed { grid-template-columns: minmax(0, 1fr) }
+.collapsed aside { display: none }
+aside {
+  background: #fff;
+  border-right: 1px solid var(--line);
+  padding: 0 18px;
+  height: 100vh;
+  position: sticky;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+}
+.brand { display: flex; height: 72px; align-items: center; gap: 10px; font-weight: 700; font-size: 17px }
+.brand span { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 10px; background: #e2f2ed; color: var(--accent) }
+.brand svg { width: 22px; height: 22px }
+#new-btn { height: 43px; font-size: 15px; margin-top: 16px }
+.list-heading { color: #718083; font-size: 13px; margin: 30px 10px 12px }
+.project-list { flex: 1; overflow: auto }
+.project {
+  width: 100%;
+  text-align: left;
+  justify-content: start;
+  align-items: flex-start;
+  padding: 12px;
+  gap: 10px;
+  margin-bottom: 4px;
+  height: auto;
+  border: none;
+}
+.project span { min-width: 0 }
+.project svg { margin-top: 3px; color: #768484 }
+.project strong, header strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 550 }
+.project small { font-weight: 400; font-size: 13px }
+.project.selected { color: var(--accent); background: #e9f5f1 }
+.project.selected svg { color: var(--accent) }
+.empty { padding: 0 10px; font-size: 13px }
+.connection { border-top: 1px solid var(--line); padding: 18px 8px; font-size: 14px }
+.connection small { display: block; font-size: 12px; margin-top: 4px; overflow-wrap: anywhere }
+.connection i { width: 8px; height: 8px; border-radius: 50%; background: #a9b2b3 }
+.connection i.online { background: #25a07d }
+header { display: flex; align-items: center; background: white; height: 72px; border-bottom: 1px solid var(--line); gap: 12px; padding: 0 30px }
+header .ghost { color: #546467 }
+.refresh { margin-left: auto }
+.workspace { max-width: 1016px; margin: 0 auto; padding: 32px 44px 56px }
+nav { display: flex; margin: 0 0 28px; color: #6c787c; font-size: 14px; font-weight: 500 }
+nav div { display: flex; white-space: nowrap; align-items: center; gap: 10px }
+nav div:not(:last-child) { flex: 1 }
+nav div:not(:last-child)::after { content: ""; height: 1px; background: #d5dede; flex: 1; margin: 0 20px 0 10px }
+nav span { display: grid; place-items: center; background: white; width: 34px; height: 34px; border: 1px solid var(--line); border-radius: 50% }
+nav .current, nav .done { color: var(--accent); font-weight: 600 }
+nav .current span { color: white; background: var(--accent); border-color: var(--accent) }
+nav .done span { background: #dff1ec; border-color: transparent }
+nav .done:not(:last-child)::after { background: #8ebdb1 }
+.panel { padding: 30px 36px; border: 1px solid var(--line); background: white; border-radius: 14px; box-shadow: 0 2px 6px #1b363b04; overflow-wrap: anywhere }
+.brief { display: grid; gap: 22px }
+.brief .actions { margin: 2px 0 0 }
+.brief .primary { height: 44px; min-width: 140px; font-size: 15px }
+.topic { display: flex; justify-content: space-between; align-items: center; gap: 28px; border-top: 1px solid var(--line); padding: 24px 0 }
+.topic:first-of-type { margin-top: 20px }
+.topic:last-child { padding-bottom: 0 }
+.topic p { margin-top: 8px }
+.notice { padding: 14px 18px; background: #fff3ea; border-radius: 8px; display: flex; gap: 10px; align-items: center; margin: 16px 0 }
+.panel > .muted + button { margin-top: 24px }
+.waiting { display: grid; justify-items: center; gap: 16px; padding-block: 100px }
+.spin { animation: spin 1s linear infinite; color: var(--accent); width: 32px; height: 32px }
+@keyframes spin { to { transform: rotate(360deg) } }
+@media (max-width: 1100px) {
+  .layout:not(.collapsed) { grid-template-columns: 218px minmax(0, 1fr) }
+  .workspace { padding: 24px }
+  nav div:not(:last-child)::after { margin: 0 10px 0 0 }
+  .panel { padding: 24px }
+}
+@media (max-width: 900px) {
+  .layout:not(.collapsed) { grid-template-columns: 185px minmax(0, 1fr) }
+  .brand { font-size: 14px }
+  nav div { flex-direction: column; flex: 1; gap: 4px }
+  nav div::after { display: none }
+  .actions { flex-wrap: wrap }
+}
