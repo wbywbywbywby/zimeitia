@@ -1,4 +1,45 @@
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import pytest
+
+from app.core.errors import DomainError
+from app.mock import MockEvidence
 from conftest import approve_current, create_project, drain_worker, progress, select_first_topic
+
+
+@pytest.mark.parametrize("missing", ["locator", "scope"])
+async def test_incomplete_evidence_blocks_both_services(client, runtime, missing):
+    project = await create_project(client, column="宠物健康科普", requirements="疫苗接种间隔")
+    await drain_worker(runtime)
+    await select_first_topic(client, runtime, project)
+    draft = (await client.get(f"/api/v1/projects/{project}/manuscripts")).json()["items"][0]
+    claim = next(c for c in draft["claims"] if c["risk"] == "medical")
+    source = {"title": "兽医指南", "source_type": "veterinary_guideline", "published_at": "2025-01-01",
+              "excerpt": "测试原文", "applicable_species": ["猫"], "verified": True}
+    link = {"claim_id": claim["id"], "locator": "第一段", "scope": "猫", "source": source}
+    link[missing] = ""
+    formal = runtime.services.evidence
+    set_id = await formal.supplement(project, draft["id"], draft["source_set_id"], [link])
+    data = SimpleNamespace(
+        drafts={draft["id"]: {**draft, "source_set_id": set_id}},
+        sources={set_id: await formal.list_sources(set_id)},
+        services=SimpleNamespace(reviews=AsyncMock()),
+    )
+    mock = MockEvidence(data)
+    actual = []
+    for service in (formal, mock):
+        result = await service.verify(project, draft["id"], set_id, {"species": "猫"})
+        check = result["check_result"]
+        assert not check["passed"]
+        assert check["evidence_record_ids"] == []
+        assert any(i["code"] == "missing_verified_veterinary_evidence" for i in check["issues"])
+        actual.append(check["issues"])
+    assert actual[0] == actual[1]
+    payload = {"draft_version_id": draft["id"], "source_set_id": set_id}
+    with pytest.raises(DomainError, match="未通过核查") as exc:
+        await mock.validator("approve", payload)(None, {"type": "draft_review", "target_id": draft["id"]})
+    assert exc.value.code == "evidence_blocked"
 
 
 async def test_conflict_blocks_current_claim_and_revised_claim_needs_new_evidence(client, runtime):

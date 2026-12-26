@@ -12,12 +12,14 @@ from run_mock import register_mock_ui
 
 
 @pytest.mark.asyncio
-async def test_get_ui_contains_evidence_form_and_model_status():
+async def test_get_ui_points_to_workbench_and_docs():
     app = FastAPI()
     register_mock_ui(app)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
         response = await client.get("/ui")
 
     assert response.status_code == 200
-    for text in ("补充兽医依据", "我已核对原始资料", "退回并删除诊疗表述", "配图模型"):
-        assert text in response.text
+    assert "start.bat" in response.text
+    assert "Vue" in response.text
+    assert 'href="/docs"' in response.text
+    assert "/demo" in app.openapi()["paths"]

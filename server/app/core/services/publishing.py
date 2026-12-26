@@ -23,6 +23,41 @@ from app.infrastructure.publishers import Publisher
 from app.infrastructure.storage import FileStorage
 
 
+def previewed_release_id(payload, task):
+    require(task["type"] == "release_preview" and payload.get("release_id") == task["target_id"],
+            "stale_release", "成品组合已变化，请重新预览")
+    require(payload.get("previewed") is True, "complete_preview_required", "必须先完整预览两份成品", status_code=422)
+    return task["target_id"]
+
+
+def validate_release(action, payload, release):
+    expected = sorted([release["xhs_product_id"], release["wechat_product_id"]])
+    require(sorted(payload.get("previewed_product_ids", [])) == expected,
+            "complete_preview_required", "预览产物编号与当前成品组合不一致")
+    channels = payload.get("channels") or []
+    require(bool(channels) and set(channels) <= {"xhs", "wechat"} and len(channels) == len(set(channels)),
+            "invalid_channels", "发布渠道必须包含 xhs 或 wechat 且不能重复", status_code=422)
+    if action == "auto":
+        require(payload.get("confirm") is True, "explicit_confirmation_required", "自动发布必须明确确认当前成品、渠道和账号")
+        require(set(payload.get("account_ids") or {}) == set(channels),
+                "account_confirmation_required", "每个自动发布渠道都必须明确选择目标账号")
+
+
+def validate_account(channel, account, provider):
+    require(account is not None, "invalid_target_account", f"{channel} 目标账号不属于当前品牌")
+    require(account["authorized"] and account["provider"] == provider,
+            "platform_authorization_missing", f"{channel} 目标账号未授权，可选择手动导出", status_code=422)
+
+
+def matches_targets(snapshot, plan, *, check_channels=True):
+    return (not check_channels or snapshot["channels"] == plan["channels"]) and snapshot["account_ids"] == plan["account_ids"]
+
+
+def matches_products(snapshot, release):
+    return (snapshot["xhs_product_id"] == release["xhs_product_id"]
+            and snapshot["wechat_product_id"] == release["wechat_product_id"])
+
+
 def build_archive(preview, publication, storage: FileStorage) -> bytes:
     """
     把指定渠道的成品打成 ZIP。
@@ -139,25 +174,15 @@ class PublishingService(BaseService):
         """构造发布决定的检查函数，包括预览和账号确认。"""
         async def validate(conn, task):
             """检查预览内容、渠道以及自动发布账号授权。"""
-            require(payload.get("release_id") == task["target_id"], "stale_release", "成品组合已变化，请重新预览")
-            require(payload.get("previewed") is True, "complete_preview_required", "必须先完整预览两份成品", status_code=422)
-            cursor = await conn.execute("SELECT * FROM releases WHERE id = %s", (task["target_id"],))
-            release = await cursor.fetchone()
-            expected = sorted([release["xhs_product_id"], release["wechat_product_id"]])
-            require(sorted(payload.get("previewed_product_ids", [])) == expected, "complete_preview_required", "预览产物编号与当前成品组合不一致")
-            channels = payload.get("channels") or []
-            require(bool(channels) and set(channels) <= {"xhs", "wechat"} and len(channels) == len(set(channels)), "invalid_channels", "发布渠道必须包含 xhs 或 wechat 且不能重复", status_code=422)
+            release_id = previewed_release_id(payload, task)
+            cursor = await conn.execute("SELECT * FROM releases WHERE id = %s", (release_id,))
+            validate_release(action, payload, await cursor.fetchone())
             if action == "auto":
-                require(payload.get("confirm") is True, "explicit_confirmation_required", "自动发布必须明确确认当前成品、渠道和账号")
-                account_ids = payload.get("account_ids") or {}
-                require(set(account_ids) == set(channels), "account_confirmation_required", "每个自动发布渠道都必须明确选择目标账号")
                 brand = await conn.execute("SELECT brand_id FROM projects WHERE id = %s", (task["project_id"],))
                 brand_id = (await brand.fetchone())["brand_id"]
-                for channel in channels:
-                    account = await conn.execute("SELECT * FROM channel_accounts WHERE id = %s AND brand_id = %s AND channel = %s", (account_ids[channel], brand_id, channel))
-                    row = await account.fetchone()
-                    require(row is not None, "invalid_target_account", f"{channel} 目标账号不属于当前品牌")
-                    require(row["authorized"] and row["provider"] == self.publisher.provider, "platform_authorization_missing", f"{channel} 目标账号未授权，可选择手动导出", status_code=422)
+                for channel in payload["channels"]:
+                    account = await conn.execute("SELECT * FROM channel_accounts WHERE id = %s AND brand_id = %s AND channel = %s", (payload["account_ids"][channel], brand_id, channel))
+                    validate_account(channel, await account.fetchone(), self.publisher.provider)
             return payload
         return validate
 
@@ -229,10 +254,10 @@ class PublishingService(BaseService):
                 confirmation = await cursor.fetchone()
                 require(confirmation is not None, "stale_publish_confirmation", "自动发布确认已失效")
                 snapshot = confirmation["plan_snapshot"]
-                require(snapshot["channels"] == plan["channels"] and snapshot["account_ids"] == plan["account_ids"], "stale_publish_confirmation", "渠道或账号已变化，旧确认不能继续使用")
+                require(matches_targets(snapshot, plan), "stale_publish_confirmation", "渠道或账号已变化，旧确认不能继续使用")
                 cursor = await conn.execute("SELECT xhs_product_id, wechat_product_id FROM releases WHERE id = %s", (release_id,))
                 current = await cursor.fetchone()
-                require(snapshot["xhs_product_id"] == current["xhs_product_id"] and snapshot["wechat_product_id"] == current["wechat_product_id"], "stale_publish_confirmation", "成品已变化，旧确认不能继续使用")
+                require(matches_products(snapshot, current), "stale_publish_confirmation", "成品已变化，旧确认不能继续使用")
             for channel in plan["channels"]:
                 account_id = plan["account_ids"].get(channel)
                 cursor = await conn.execute(
@@ -400,7 +425,7 @@ class PublishingService(BaseService):
             return await self.get_publication(publication_id)
         preview = await self.preview(publication["release_id"])
         snapshot = confirmation["plan_snapshot"]
-        if snapshot["xhs_product_id"] != preview["xhs_product_id"] or snapshot["wechat_product_id"] != preview["wechat_product_id"] or snapshot["account_ids"] != plan["account_ids"]:
+        if not matches_products(snapshot, preview) or not matches_targets(snapshot, plan, check_channels=False):
             await self.db.execute("UPDATE publications SET status = 'invalidated', error = %s, updated_at = now() WHERE id = %s AND status = 'queued'", (Jsonb({"code": "stale_confirmation", "message": "内容或账号变化，旧确认已失效"}), publication_id))
             return await self.get_publication(publication_id)
         content = preview["xhs"] if publication["channel"] == "xhs" else preview["wechat"]

@@ -20,6 +20,53 @@ from app.core.services.reviews import ReviewService
 VERIFIED_TYPES = {"veterinary_guideline", "veterinary_institution", "peer_reviewed"}
 
 
+def check_claim(claim_id, records, species):
+    # 先检查明确标记的冲突。即使另有支持资料，冲突也会阻止这一条主张通过。
+    if any((item.get("verification_note") or "").strip().startswith("冲突") for item in records):
+        return {"code": "conflicting_evidence", "claim_id": claim_id, "message": "有冲突资料，请退回修订并重新核查"}, []
+    # 诊疗主张必须有经过核验、适用于当前物种且能定位原文的资料。
+    ids = [
+        item["evidence_id"] for item in records
+        if item.get("verified") and item.get("source_type") in VERIFIED_TYPES
+        and item.get("published_at") and item.get("excerpt")
+        and item.get("evidence_locator") and item.get("scope")
+        and species in item.get("applicable_species", [])
+    ]
+    if ids:
+        return None, ids
+    return {
+        "code": "missing_verified_veterinary_evidence", "claim_id": claim_id,
+        "message": "诊疗主张缺少已核验且适用于当前物种的兽医依据",
+    }, []
+
+
+def reviewed_draft_id(payload, task):
+    draft_id = payload.get("draft_version_id")
+    require(task["type"] == "draft_review" and draft_id == task["target_id"],
+            "stale_draft_version", "稿件已更新，旧审核决定不能用于新版")
+    return draft_id
+
+
+def validate_draft(action, payload, manuscript):
+    require(manuscript is not None, "manuscript_not_found", "稿件不存在", status_code=404)
+    require(payload.get("source_set_id") == manuscript["source_set_id"], "stale_source_set", "资料集已更新，请重新核查")
+    if action == "approve":
+        check = manuscript["check_result"] or {}
+        require(
+            check.get("passed") is True and check.get("draft_version_id") == payload["draft_version_id"]
+            and check.get("source_set_id") == manuscript["source_set_id"],
+            "evidence_blocked", "当前稿件和资料未通过核查",
+        )
+    elif action == "revise":
+        require(bool((payload.get("feedback") or "").strip()), "feedback_required", "退回改稿必须填写修改意见", status_code=422)
+    elif action == "supplement":
+        require(bool(payload.get("sources")), "sources_required", "补证至少需要一条资料", status_code=422)
+        if "claims" in manuscript:
+            ids = {claim["id"] for claim in manuscript["claims"]}
+            require(all(item["claim_id"] in ids for item in payload["sources"]),
+                    "sources_required", "请填写当前稿件的主张编号和资料", status_code=422)
+
+
 class EvidenceService(BaseService):
     def __init__(self, db, manuscripts: ManuscriptService, reviews: ReviewService) -> None:
         """
@@ -96,33 +143,15 @@ class EvidenceService(BaseService):
         for claim in manuscript["claims"]:
             if claim.get("risk") != "medical":
                 continue
-            # 诊疗主张必须有经过核验、适用于当前物种且能定位原文的资料。
-            cursor = await self.db.fetch_all(
+            records = await self.db.fetch_all(
                 "SELECT ce.id AS evidence_id, ce.locator AS evidence_locator, ce.scope, s.* FROM claim_evidence ce "
                 "JOIN sources s ON s.id = ce.source_id WHERE ce.source_set_id = %s AND ce.claim_id = %s AND ce.draft_version_id = %s",
                 (source_set_id, claim["id"], draft_id),
             )
-            # 先检查明确标记的冲突。即使另有支持资料，冲突也会阻止这一条主张通过。
-            if any((item.get("verification_note") or "").strip().startswith("冲突") for item in cursor):
-                issues.append({"code": "conflicting_evidence", "claim_id": claim["id"], "message": "有冲突资料，请退回修订并重新核查"})
-                continue
-            reliable = []
-            for evidence in cursor:
-                species = evidence["applicable_species"]
-                if (
-                    evidence["verified"]
-                    and evidence["source_type"] in VERIFIED_TYPES
-                    and evidence["published_at"]
-                    and evidence["excerpt"]
-                    and evidence["evidence_locator"]
-                    and evidence["scope"]
-                    and brief.get("species") in species
-                    and not (evidence.get("verification_note") or "").startswith("冲突")
-                ):
-                    reliable.append(evidence)
-                    evidence_ids.append(evidence["evidence_id"])
-            if not reliable:
-                issues.append({"code": "missing_verified_veterinary_evidence", "claim_id": claim["id"], "message": "诊疗主张缺少已核验且适用于当前物种的兽医依据"})
+            issue, ids = check_claim(claim["id"], records, brief.get("species"))
+            if issue:
+                issues.append(issue)
+            evidence_ids.extend(ids)
         result = {
             "id": new_id("check"),
             "draft_version_id": draft_id,
@@ -217,18 +246,8 @@ class EvidenceService(BaseService):
         """
         async def validate(conn, task):
             """确认审核针对当前稿件和资料版本。"""
-            draft_id = payload.get("draft_version_id")
-            require(draft_id == task["target_id"], "stale_draft_version", "稿件已更新，旧审核决定不能用于新版")
+            draft_id = reviewed_draft_id(payload, task)
             cursor = await conn.execute("SELECT source_set_id, check_result FROM manuscript_versions WHERE id = %s", (draft_id,))
-            manuscript = await cursor.fetchone()
-            require(manuscript is not None, "manuscript_not_found", "稿件不存在", status_code=404)
-            require(payload.get("source_set_id") == manuscript["source_set_id"], "stale_source_set", "资料集已更新，请重新核查")
-            if action == "approve":
-                check = manuscript["check_result"] or {}
-                require(check.get("passed") is True and check.get("draft_version_id") == draft_id and check.get("source_set_id") == manuscript["source_set_id"], "evidence_blocked", "当前稿件和资料未通过核查")
-            elif action == "revise":
-                require(bool((payload.get("feedback") or "").strip()), "feedback_required", "退回改稿必须填写修改意见", status_code=422)
-            elif action == "supplement":
-                require(bool(payload.get("sources")), "sources_required", "补证至少需要一条资料", status_code=422)
+            validate_draft(action, payload, await cursor.fetchone())
             return payload
         return validate

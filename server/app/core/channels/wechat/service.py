@@ -51,6 +51,22 @@ def markdown_to_html(markdown: str) -> str:
     return "\n".join(blocks)
 
 
+def assemble_article(manuscript, brief, citations):
+    """按本次核查采用的资料生成公众号正文和摘要。"""
+    summary = compact_summary(re.sub(r"[#*\n]", "", manuscript["body"]), 120)
+    if any(claim.get("risk") == "medical" for claim in manuscript["claims"]):
+        summary = f"适用物种：{brief['species']}。{compact_summary(manuscript['body'], 64)} 科普不能替代专业兽医诊疗，持续或加重的不适请及时就医。"
+    publication_body = manuscript["body"]
+    if citations:
+        publication_body += "\n\n## 资料依据\n\n" + "\n".join(
+            f"- {row['title']}（{row['locator']}），适用范围：{row['scope']} {row['url'] or ''}".rstrip()
+            for row in citations
+        )
+        scopes = "；".join(dict.fromkeys(row["scope"] for row in citations))
+        summary = f"适用范围：{scopes}。{summary}"
+    return publication_body, summary
+
+
 def render_article(title: str, summary: str, publication_body: str) -> tuple[str, str]:
     """
     把正文和摘要组装成带样式的 HTML 文档。
@@ -116,10 +132,7 @@ class WechatService(BaseService):
             (project_id, approved_version_id),
         )
         product_id = new_id("wechatdoc")
-        summary = compact_summary(re.sub(r"[#*\n]", "", manuscript["body"]), 120)
-        if any(claim.get("risk") == "medical" for claim in manuscript["claims"]):
-            summary = f"适用物种：{brief['species']}。{compact_summary(manuscript['body'], 64)} 科普不能替代专业兽医诊疗，持续或加重的不适请及时就医。"
-        publication_body = manuscript["body"]
+        citations = []
         evidence_ids = check_result.get("evidence_record_ids", [])
         # 只展示本次核查实际采用的证据，避免把其他版本的资料带进正文。
         if evidence_ids:
@@ -129,13 +142,7 @@ class WechatService(BaseService):
                 "AND ce.source_set_id = %s AND ce.id = ANY(%s) ORDER BY s.title, ce.id",
                 (approved_version_id, manuscript["source_set_id"], evidence_ids),
             )
-            if citations:
-                publication_body += "\n\n## 资料依据\n\n" + "\n".join(
-                    f"- {row['title']}（{row['locator']}），适用范围：{row['scope']} {row['url'] or ''}".rstrip()
-                    for row in citations
-                )
-                scopes = "；".join(dict.fromkeys(row["scope"] for row in citations))
-                summary = f"适用范围：{scopes}。{summary}"
+        publication_body, summary = assemble_article(manuscript, brief, citations)
         article_html, document = render_article(manuscript["title"], summary, publication_body)
         error = None
         status = "ready"

@@ -13,17 +13,20 @@ from tempfile import TemporaryDirectory
 from langgraph.checkpoint.memory import InMemorySaver
 
 from app.config import Settings, get_settings
-from app.core.channels.wechat.service import render_article
+from app.core.channels.wechat.service import assemble_article, render_article
 from app.core.channels.xiaohongshu.production import prepare_cards
 from app.core.errors import DomainError, require
 from app.core.graph import build_graph
 from app.core.ids import iso_now, new_id, stable_id
 from app.core.runner import WorkflowRunner
-from app.core.services.evidence import VERIFIED_TYPES
+from app.core.services.evidence import check_claim, reviewed_draft_id, validate_draft
 from app.core.services.manuscripts import prepare_draft
-from app.core.services.publishing import build_archive, validate_link
+from app.core.services.publishing import (
+    build_archive, matches_products, matches_targets, previewed_release_id,
+    validate_account, validate_link, validate_release,
+)
+from app.core.services.topics import require_topic, selected_topic_id
 from app.infrastructure.models import LocalLLM, build_llm
-from app.infrastructure.models.llm import compact_summary
 from app.infrastructure.publishers.base import TestPublisher
 from app.infrastructure.rendering import CardRenderer
 from app.infrastructure.storage import FileStorage
@@ -350,8 +353,8 @@ class MockReviews(MockService):
             return dict(decision_id=old["id"], job_id=old["job_id"], duplicate=True, status="already_accepted")
         task = project["pending_action"]
         require(task and task["id"] == task_id, "stale_review_task", "请刷新当前待办")
-        require(action in task["allowed_actions"], "action_not_allowed", "当前操作不可用")
         await validator(None, task)
+        require(action in task["allowed_actions"], "action_not_allowed", "当前操作不可用")
         decision_id = new_id("decision")
         decision = {**payload, "review_task_id": task_id, "decision_id": decision_id,
                     "operator_id": operator_id, "target_id": task["target_id"]}
@@ -394,19 +397,16 @@ class MockTopics(MockService):
 
     async def get_topic(self, topic_id, batch_id):
         """读取选题详情。"""
-        for topic in lookup(self.data.batches, batch_id)["topics"]:
-            if topic["id"] == topic_id:
-                return topic
-        require(False, "topic_not_in_batch", "请从当前批次选择题目")
+        topics = lookup(self.data.batches, batch_id)["topics"]
+        return require_topic(next((topic for topic in topics if topic["id"] == topic_id), None))
 
     def validator(self, action, payload):
         """构造当前业务流程使用的数据检查函数。"""
         async def validate(_, task):
             """检查请求数据与当前业务状态是否匹配。"""
-            require(task["type"] == "topic_selection" and payload["batch_id"] == task["target_id"],
-                    "stale_topic_batch", "批次已变化")
-            if action == "select":
-                await self.get_topic(payload["topic_id"], payload["batch_id"])
+            topic_id = selected_topic_id(action, payload, task)
+            if topic_id:
+                await self.get_topic(topic_id, task["target_id"])
         return validate
 
 
@@ -471,22 +471,18 @@ class MockEvidence(MockService):
         sources = {s["id"]: s for s in refs["sources"]}
         issues, evidence_ids = [], []
         for claim in draft["claims"]:
-            if claim["risk"] != "medical":
+            if claim.get("risk") != "medical":
                 continue
-            links = [item for item in refs["claim_evidence"]
-                     if item["draft_version_id"] == draft_id and item["claim_id"] == claim["id"]]
-            if any((sources[item["source_id"]].get("verification_note") or "").strip().startswith("冲突") for item in links):
-                issues.append(dict(code="conflicting_evidence", claim_id=claim["id"], message="资料冲突"))
-                continue
-            verified = []
-            for link in links:
-                source = sources[link["source_id"]]
-                if (source["verified"] and source["source_type"] in VERIFIED_TYPES and source["published_at"]
-                        and source["excerpt"] and brief["species"] in source["applicable_species"]):
-                    verified.append(link["id"])
-            if not verified:
-                issues.append(dict(code="missing_verified_veterinary_evidence", claim_id=claim["id"], message="请补充兽医依据"))
-            evidence_ids.extend(verified)
+            records = [
+                dict(sources[link["source_id"]], evidence_id=link["id"],
+                     evidence_locator=link.get("locator"), scope=link.get("scope"))
+                for link in refs["claim_evidence"]
+                if link["draft_version_id"] == draft_id and link["claim_id"] == claim["id"]
+            ]
+            issue, ids = check_claim(claim["id"], records, brief.get("species"))
+            if issue:
+                issues.append(issue)
+            evidence_ids.extend(ids)
         check = dict(id=new_id("check"), draft_version_id=draft_id, source_set_id=source_set_id,
                      passed=not issues, issues=issues, evidence_record_ids=evidence_ids, checked_at=iso_now())
         draft.update(check_result=check, status="blocked" if issues else "checked")
@@ -500,17 +496,10 @@ class MockEvidence(MockService):
         """构造当前业务流程使用的数据检查函数。"""
         async def validate(_, task):
             """检查请求数据与当前业务状态是否匹配。"""
-            require(task["type"] == "draft_review" and task["target_id"] == payload["draft_version_id"],
-                    "stale_draft_version", "稿件已变化")
-            draft = self.data.drafts[task["target_id"]]
-            require(draft["source_set_id"] == payload["source_set_id"], "stale_source_set", "资料已变化")
-            if action == "revise":
-                require(bool((payload["feedback"] or "").strip()), "feedback_required", "请填写修改意见", status_code=422)
-            if action == "supplement":
-                ids = {c["id"] for c in draft["claims"]}
-                require(payload["sources"] and all(s["claim_id"] in ids for s in payload["sources"]),
-                        "sources_required", "请填写当前稿件的主张编号和资料", status_code=422)
+            draft_id = reviewed_draft_id(payload, task)
+            validate_draft(action, payload, self.data.drafts.get(draft_id))
         return validate
+
 
 class MockChannel(MockService):
     def __init__(self, runtime, channel):
@@ -598,16 +587,17 @@ class MockChannel(MockService):
             content = dict(**plan, plan=plan, package_version_id=product_id, images=images,
                            image_ids=[image["id"] for image in images], failed_pages=failed_pages)
         else:
-            summary = compact_summary(draft["body"], 120)
-            body = draft["body"]
-            if check_result["evidence_record_ids"]:
+            citations = []
+            evidence_ids = check_result.get("evidence_record_ids", [])
+            if evidence_ids:
                 refs = self.data.sources[draft["source_set_id"]]
                 sources = {s["id"]: s for s in refs["sources"]}
-                body += "\n\n## 资料依据\n\n"
                 for link in refs["claim_evidence"]:
-                    if link["id"] in check_result["evidence_record_ids"]:
-                        body += f"- {sources[link['source_id']]['title']}（{link['locator']}），适用范围：{link['scope']}\n"
-                summary = f"适用物种：{brief['species']}。{summary} 科普不能替代专业兽医诊疗，请及时就医。"
+                    if link["draft_version_id"] == approved_version_id and link["id"] in evidence_ids:
+                        source = sources[link["source_id"]]
+                        citations.append(dict(link, title=source["title"], url=source.get("url")))
+                citations.sort(key=lambda row: (row["title"], row["id"]))
+            body, summary = assemble_article(draft, brief, citations)
             _, document = render_article(draft["title"], summary, body)
             html = self.asset(product, "wechat_html", "article.html", document.encode())
             md = self.asset(product, "wechat_markdown", "article.md", body.encode())
@@ -658,28 +648,16 @@ class MockPublishing(MockService):
         """构造当前业务流程使用的数据检查函数。"""
         async def validate(_, task):
             """检查请求数据与当前业务状态是否匹配。"""
-            require(task["type"] == "release_preview" and payload["release_id"] == task["target_id"],
-                    "stale_release", "请重新预览")
-            release = self.data.releases[task["target_id"]]
-            expected = [release["xhs_product_id"], release["wechat_product_id"]]
-            require(payload["previewed"] and sorted(payload["previewed_product_ids"]) == sorted(expected),
-                    "complete_preview_required", "请先预览两份成品")
-            channels = payload["channels"]
-            require(channels and set(channels) <= {"xhs", "wechat"} and len(channels) == len(set(channels)),
-                    "invalid_channels", "发布渠道必须包含 xhs 或 wechat 且不能重复", status_code=422)
+            release = self.data.releases[previewed_release_id(payload, task)]
+            validate_release(action, payload, release)
             if action == "auto":
-                require(payload["confirm"] is True, "explicit_confirmation_required", "自动发布必须明确确认当前成品、渠道和账号")
-                account_ids = payload["account_ids"]
-                require(set(account_ids) == set(channels), "account_confirmation_required", "每个自动发布渠道都必须明确选择目标账号")
                 projects = self.data.services.projects
                 brand_id = await projects.get_brand_id(release["project_id"])
                 accounts = await projects.list_accounts(release["project_id"])
-                for channel in channels:
-                    account = next((a for a in accounts if a["id"] == account_ids[channel]
+                for channel in payload["channels"]:
+                    account = next((a for a in accounts if a["id"] == payload["account_ids"][channel]
                                     and a["channel"] == channel and a["brand_id"] == brand_id), None)
-                    require(account is not None, "invalid_target_account", f"{channel} 目标账号不属于当前品牌")
-                    require(account["authorized"] and account["provider"] == self.data.publisher.provider,
-                            "platform_authorization_missing", f"{channel} 目标账号未授权，可选择手动导出", status_code=422)
+                    validate_account(channel, account, self.data.publisher.provider)
         return validate
 
     async def create_plan(self, project_id, release_id, decision):
@@ -713,9 +691,7 @@ class MockPublishing(MockService):
             return False
         snapshot = confirmation["plan_snapshot"]
         release = self.data.releases[plan["release_id"]]
-        return (snapshot["channels"] == plan["channels"] and snapshot["account_ids"] == plan["account_ids"]
-                and snapshot["xhs_product_id"] == release["xhs_product_id"]
-                and snapshot["wechat_product_id"] == release["wechat_product_id"])
+        return matches_targets(snapshot, plan) and matches_products(snapshot, release)
 
     def _update_project_status(self, project_id):
         """只汇总当前计划选择的记录，旧回执不能覆盖重新预览状态。"""

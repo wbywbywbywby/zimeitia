@@ -15,7 +15,7 @@ small, .muted { color: #687579; font-size: 14px }
 .warn, .required { color: #b34e2c }
 svg { width: 18px; height: 18px; flex: none; stroke-width: 1.8 }
 button, input, select, textarea { color: inherit; font: inherit }
-button, .button {
+button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -31,10 +31,10 @@ button, .button {
   text-decoration: none;
   white-space: nowrap;
 }
-button:hover:not(:disabled), .button:hover { color: var(--accent); background: #f0f7f5 }
+button:hover:not(:disabled) { color: var(--accent); background: #f0f7f5 }
 button:disabled { opacity: .5; cursor: default }
 .primary { background: var(--accent); color: white; border-color: transparent }
-.primary:hover:not(:disabled), .button.primary:hover { background: #0b574e; color: white }
+.primary:hover:not(:disabled) { background: #0b574e; color: white }
 .ghost { background: transparent; border: 0; padding: 0 8px; color: var(--accent) }
 .row, .actions { display: flex; align-items: center; gap: 12px }
 .between { justify-content: space-between }

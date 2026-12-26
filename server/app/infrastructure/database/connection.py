@@ -22,7 +22,6 @@ class Database:
         Args:
             dsn: PostgreSQL 连接字符串。
         """
-        self.dsn = dsn
         self.pool = AsyncConnectionPool(
             conninfo=dsn,
             min_size=1,

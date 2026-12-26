@@ -7,13 +7,26 @@
 
 from typing import Any
 
-from psycopg.types.json import Jsonb
-
-from app.core.errors import DomainError, require
+from app.core.errors import require
 from app.core.ids import new_id
 from app.core.services.base import BaseService
 from app.core.services.reviews import ReviewService
 from app.infrastructure.models import LLM
+
+
+def selected_topic_id(action, payload, task):
+    require(task["type"] == "topic_selection" and payload.get("batch_id") == task["target_id"],
+            "stale_topic_batch", "批次已更换，请刷新后重试")
+    if action == "select":
+        topic_id = payload.get("topic_id")
+        require(bool(topic_id), "topic_required", "选择选题时必须提供 topic_id", status_code=422)
+        return topic_id
+    return None
+
+
+def require_topic(topic):
+    require(topic is not None, "topic_not_in_batch", "所选题目不属于当前批次")
+    return topic
 
 
 class TopicService(BaseService):
@@ -68,9 +81,7 @@ class TopicService(BaseService):
     async def get_topic(self, topic_id: str, batch_id: str) -> dict[str, Any]:
         """读取选题详情。"""
         row = await self.db.fetch_one("SELECT * FROM topics WHERE id = %s AND batch_id = %s", (topic_id, batch_id))
-        if not row:
-            raise DomainError("topic_not_in_batch", "所选题目不属于当前批次")
-        return row
+        return require_topic(row)
 
     async def list_batches(self, project_id: str) -> list[dict[str, Any]]:
         """按创建时间列出项目选题批次。"""
@@ -94,11 +105,9 @@ class TopicService(BaseService):
         """
         async def validate(conn, task):
             """确认选择的选题确实属于当前待办批次。"""
-            require(payload.get("batch_id") == task["target_id"], "stale_topic_batch", "批次已更换，请刷新后重试")
-            if action == "select":
-                topic_id = payload.get("topic_id")
-                require(bool(topic_id), "topic_required", "选择选题时必须提供 topic_id", status_code=422)
+            topic_id = selected_topic_id(action, payload, task)
+            if topic_id:
                 cursor = await conn.execute("SELECT id FROM topics WHERE id = %s AND batch_id = %s", (topic_id, task["target_id"]))
-                require(await cursor.fetchone() is not None, "topic_not_in_batch", "所选题目不属于当前批次")
+                require_topic(await cursor.fetchone())
             return payload
         return validate

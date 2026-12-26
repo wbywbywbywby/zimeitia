@@ -8,7 +8,6 @@ import argparse
 import threading
 import time
 import webbrowser
-from pathlib import Path
 
 import httpx
 from fastapi import Depends
@@ -24,11 +23,13 @@ from app.mock import DEMO_BRIEF
 
 def register_mock_ui(app):
     """Register the operator page and demo helpers on the mock application."""
-    ui_html = (Path(__file__).resolve().parent.parent / "app" / "mock_ui.html").read_text(encoding="utf-8")
-
-    @app.get("/ui", tags=["模拟数据"], summary="本地模拟网页操作台", include_in_schema=False)
+    @app.get("/ui", include_in_schema=False)
     async def ui():
-        return HTMLResponse(ui_html)
+        return HTMLResponse(
+            '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>模拟服务</title>'
+            '<p>旧模拟页面已退役。请运行项目根目录的 <code>start.bat</code> 打开 Vue 工作台，'
+            '或访问 <a href="/docs">/docs</a> 调试接口。</p></html>'
+        )
 
     @app.get("/", include_in_schema=False)
     async def root():
@@ -91,7 +92,7 @@ def open_ui(port: int, expected: dict) -> None:
     """
     for _ in range(60):
         if mock_status(port, expected) == "ready":
-            webbrowser.open(f"http://127.0.0.1:{port}/ui")
+            webbrowser.open(f"http://127.0.0.1:{port}/docs")
             return
         time.sleep(0.25)
 
@@ -99,12 +100,12 @@ def open_ui(port: int, expected: dict) -> None:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--port", type=int)
-    parser.add_argument("--open", action="store_true", help="Open the mock operator page in a browser")
+    parser.add_argument("--open", action="store_true", help="Open the API documentation in a browser")
     args = parser.parse_args()
     app.state.mock_mode = True
     app.title = "宠物自媒体运营系统 · 本地模拟"
     app.description = (
-        "日常操作请打开 /ui 网页操作台：填题目、选选题、审稿、预览、导出都在页面上完成。\n\n"
+        "请运行项目根目录的 start.bat 打开 Vue 工作台：填题目、选选题、审稿、预览、导出都在页面上完成。\n\n"
         "本页 /docs 是接口调试页。手动调用顺序：POST /api/v1/projects 新建任务 → "
         "GET /api/v1/projects/{project_id} 查进度与待办 → 按待办类型提交决定 → "
         "预览成品后选择手动导出或模拟自动发布。\n\n"
@@ -146,13 +147,13 @@ if __name__ == "__main__":
         parser.error(f"Port {port} is in use. Choose another port with --port.")
 
     print(f"配图模型: {get_settings().active_image_model}", flush=True)
-    print(f"操作台: http://127.0.0.1:{port}/ui", flush=True)
+    print("请运行项目根目录的 start.bat 打开 Vue 工作台。", flush=True)
     print(f"接口调试页: http://127.0.0.1:{port}/docs", flush=True)
     print(f"示例项目 JSON: http://127.0.0.1:{port}/demo", flush=True)
     if status == "ready":
         if args.open:
-            webbrowser.open(f"http://127.0.0.1:{port}/ui")
-        print("模拟服务已在运行，请用上面的地址打开操作台。")
+            webbrowser.open(f"http://127.0.0.1:{port}/docs")
+        print("模拟服务已在运行。")
     else:
         if args.open:
             threading.Thread(target=open_ui, args=(port, expected), daemon=True).start()
