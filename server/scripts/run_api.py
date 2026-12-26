@@ -4,6 +4,7 @@ FastAPI 启动入口。
 使用 Uvicorn 运行应用。Windows 上显式使用 Selector 事件循环，以兼容 psycopg 的异步连接。
 """
 
+import argparse
 import asyncio
 import sys
 from pathlib import Path
@@ -38,4 +39,6 @@ def run(application="app.main:app", port=8000):
 
 
 if __name__ == "__main__":
-    run()
+    parser = argparse.ArgumentParser(description="Start the PostgreSQL API")
+    parser.add_argument("--port", type=int, default=8000)
+    run(port=parser.parse_args().port)
