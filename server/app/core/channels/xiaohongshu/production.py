@@ -19,11 +19,12 @@ class CardBatch:
     evidence_count: int
 
     async def render(self, renderer: CardRenderer, card: dict[str, Any]) -> tuple[bytes, dict[str, Any]]:
-        """一套图沿用相同品牌形象，核验资料提示只由模板绘制。"""
+        """一套图优先沿用本次创作指定的形象，留空时使用品牌配置。"""
         species = self.brief["species"]
         character = (
-            (self.brand.get("pet_appearances") or {}).get(species)
-            or self.brand.get("pet_appearance") or self.brief.get("pet_appearance")
+            self.brief.get("pet_appearance")
+            or (self.brand.get("pet_appearances") or {}).get(species)
+            or self.brand.get("pet_appearance")
         )
         hint = f"已核验依据 {self.evidence_count} 条 · 详见公众号原文" if self.evidence_count else ""
         png, metadata = await renderer.render_card(

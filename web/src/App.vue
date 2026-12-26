@@ -1,22 +1,25 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { PawPrint, Plus, Folder, FilePenLine, ListChecks, BookOpenCheck, Images, Package, Check, ArrowRight, RefreshCw, LoaderCircle, CircleAlert, Sparkles, PanelLeft, ChevronRight } from '@lucide/vue'
-import { api, loadTask, progress, projects, channels } from './api'
+import { PawPrint, Plus, Folder, FilePenLine, ListChecks, BookOpenCheck, Images, Package, Check, ArrowRight, RefreshCw, LoaderCircle, CircleAlert, PanelLeft, ChevronRight } from '@lucide/vue'
+import { api, loadTask, progress, projects, storage, downloadZip } from './api'
+import Credentials from './Credentials.vue'
 import Brief from './Brief.vue'
 import Review from './Review.vue'
 import Preview from './Preview.vue'
+import Publications from './Publications.vue'
 
 const steps = [
   ['创作要求', FilePenLine], ['选题', ListChecks], ['审稿', BookOpenCheck],
   ['成品预览', Images], ['导出与发布', Package]
 ]
-const statusText = {
-  pending_export: '待导出', awaiting_backfill: '已导出', succeeded: '已完成',
-  processing: '处理中', failed: '失败', queued: '等待发布'
-}
-const storage = 'studio:' + (import.meta.env.VITE_API_ORIGIN || 'http://127.0.0.1:8000')
-const list = ref(JSON.parse(localStorage.getItem(storage + ':projects') || '[]'))
+const list = ref([])
+const brands = ref(null)
+const briefForm = ref(null)
+const projectId = ref('')
 const active = ref(localStorage.getItem(storage + ':active') || '')
+const authorized = ref(false)
+const listLoading = ref(false)
+const listError = ref('')
 const health = ref(null)
 const project = ref(null)
 const content = ref({})
@@ -24,33 +27,51 @@ const busy = ref(false)
 const loading = ref(false)
 const error = ref('')
 const collapsed = ref(false)
+const narrowScreen = window.matchMedia('(max-width: 600px)')
+function fitComparison() {
+  if (content.value.versions?.length > 1) collapsed.value = narrowScreen.matches
+}
+watch(() => content.value.versions?.length > 1, fitComparison)
 const task = computed(() => project.value?.pending_action)
+const summary = computed(() => list.value.find(item => item.id === active.value))
 const stage = computed(() => {
-  if (project.value) return progress(project.value)
   if (!active.value) return [0, '新建项目']
-  const entry = list.value.find(item => item.id === active.value)
-  return [entry?.step ?? 1, entry?.status || '读取项目中']
+  const current = project.value || summary.value
+  return current ? progress(current) : [1, '读取项目中']
 })
-const title = computed(() => list.value.find(item => item.id === active.value)?.title || '新建项目')
+const title = computed(() => project.value?.latest_manuscript?.title || summary.value?.title ||
+  project.value?.brief.requirements || (active.value ? '打开项目' : '新建项目'))
 const failedPages = computed(() => content.value.xhs?.error?.failed_pages || task.value?.payload?.xhs_failed_pages || [])
 let timer
 let backgroundTimer
 let request = 0
+let listRequest = 0
+let session = 0
 
-watch(list, () => localStorage.setItem(storage + ':projects', JSON.stringify(list.value)), { deep: true })
-
-function remember(p) {
-  const entry = list.value.find(item => item.id === p.id)
-  if (!entry) return
-  entry.title = p.latest_manuscript?.title || p.brief.requirements
-  const [step, status] = progress(p)
-  entry.step = step
-  entry.status = status
-  entry.failed = p.status === 'failed' || p.current_stage === 'generation_retry'
-  entry.running = ['queued', 'running', 'publishing'].includes(p.status)
-  if (p.status === 'awaiting_export' && p.id === active.value &&
-      content.value.publications?.length && content.value.publications.every(pub => pub.export_asset_id)) {
-    entry.status = '已导出'
+async function refreshSidebar() {
+  const current = ++listRequest
+  listLoading.value = true
+  try {
+    const { items } = await api(projects)
+    if (current !== listRequest) return
+    list.value = items
+    listError.value = ''
+    authorized.value = true
+  } catch (err) {
+    if (current !== listRequest) return
+    listError.value = err.message
+    if (err.status === 401) {
+      authorized.value = false
+      list.value = []
+      brands.value = null
+      project.value = null
+      content.value = {}
+      clearTimeout(timer)
+      request++
+      loading.value = false
+    }
+  } finally {
+    if (current === listRequest) listLoading.value = false
   }
 }
 
@@ -58,11 +79,11 @@ async function refresh() {
   clearTimeout(timer)
   const current = ++request
   const id = active.value
-  if (!id) return
+  if (!id || !authorized.value) return
   loading.value = !project.value
   let found = false
   try {
-    const p = await api(projects + '/' + id)
+    const p = await api(projects + '/' + encodeURIComponent(id))
     found = true
     if (current !== request) return
     const changed = p.pending_action?.id !== task.value?.id || p.current_stage !== project.value?.current_stage
@@ -73,16 +94,19 @@ async function refresh() {
       content.value = details
     }
     project.value = p
-    remember(p)
+    if (changed) refreshSidebar()
     if (!p.pending_action && p.status !== 'failed' && (!publishing || content.value.publications.some(pub => ['queued','processing'].includes(pub.status)))) {
       timer = setTimeout(refresh, 1100)
     }
   } catch (err) {
     if (current !== request) return
     if (err.status === 404 && !found) {
-      list.value = list.value.filter(item => item.id !== id)
-      openProject(list.value[0]?.id || '')
-      error.value = '原项目已失效。模拟服务重启后会清空项目。'
+      active.value = ''
+      localStorage.removeItem(storage + ':active')
+      project.value = null
+      content.value = {}
+      refreshSidebar()
+      error.value = '项目不存在，已移除本机失效记录。'
     } else {
       error.value = err.message
     }
@@ -91,12 +115,12 @@ async function refresh() {
   }
 }
 
-function openProject(id, name) {
+function openProject(id) {
   if (busy.value) return
-  const entry = list.value.find(item => item.id === id) || { id, title: name, status: '准备中', running: true }
-  if (id) list.value = [entry, ...list.value.filter(item => item.id !== id)]
   active.value = id
-  localStorage.setItem(storage + ':active', id)
+  if (id) localStorage.setItem(storage + ':active', id)
+  else localStorage.removeItem(storage + ':active')
+  projectId.value = ''
   error.value = ''
   project.value = null
   content.value = {}
@@ -109,28 +133,35 @@ async function run(action) {
   if (busy.value) return
   busy.value = true
   error.value = ''
+  let failure
   try {
-    await action()
+    return await action()
   } catch (err) {
-    error.value = err.message
-    window.scrollTo(0, 0)
+    failure = err
   } finally {
     busy.value = false
+  }
+  if (Number.isInteger(failure.referenceIndex) && briefForm.value) {
+    briefForm.value.showReferenceError(failure.referenceIndex, failure.field, failure.message)
+  } else {
+    error.value = failure.message
+    window.scrollTo(0, 0)
   }
 }
 
 async function create(body) {
-  let result
-  await run(async () => { result = await api(projects, body) })
-  if (result) openProject(result.project_id, body.brief.requirements)
+  const result = await run(() => api(projects, body))
+  if (result) {
+    localStorage.setItem(storage + ':brand', result.brand_id)
+    openProject(result.project_id)
+    refreshSidebar()
+    if (!body.brand_id) refreshBrands()
+  }
 }
 
 function decide(endpoint, body) {
   run(async () => {
     await api(projects + '/' + active.value + '/' + endpoint + '/' + task.value.id + '/decision', body)
-    const entry = list.value.find(item => item.id === active.value)
-    if (body.action === 'approve') entry.step = 3
-    if (endpoint === 'releases') entry.step = 4
     project.value = null
     content.value = {}
     window.scrollTo(0, 0)
@@ -142,45 +173,73 @@ function choose(topic) {
   decide('topics', { action: topic ? 'select' : 'regenerate', batch_id: content.value.batch.id, topic_id: topic?.id })
 }
 
-function exportZip(pub) {
+function publicationAction(pub, action, body) {
   run(async () => {
-    const result = await api('/api/v1/publications/' + pub.id + '/export', {})
-    pub.export_asset_id = result.asset.id
-    pub.status = result.status
-    remember(project.value)
+    await api('/api/v1/publications/' + pub.id + '/' + action, body || {})
+    await refresh()
   })
 }
 
-async function refreshSidebar(all = false) {
-  for (const entry of [...list.value]) {
-    if (entry.id === active.value || (!all && !entry.running)) continue
-    try {
-      const p = await api(projects + '/' + entry.id)
-      if (entry.id !== active.value && !(p.status === 'awaiting_export' && entry.status === '已导出')) remember(p)
-    } catch (err) {
-      if (err.status === 404 && entry.id !== active.value) list.value = list.value.filter(item => item.id !== entry.id)
-    }
+function replan(reason) {
+  run(async () => {
+    await api('/api/v1/projects/' + active.value + '/releases/' + project.value.latest_release.id + '/replan', { reason })
+    project.value = null
+    content.value = {}
+    await refresh()
+  })
+}
+
+async function refreshBrands() {
+  const current = session
+  try {
+    const { items } = await api('/api/v1/brands')
+    if (current === session) brands.value = items
+  } catch (err) {
+    if (current === session) error.value = err.message
   }
+}
+
+async function refreshList() {
+  if (!authorized.value) return connect()
+  await refreshSidebar()
+  if (authorized.value) refresh()
 }
 
 async function connect() {
-  try {
-    health.value = await api('/health')
-    await refreshSidebar(true)
-  } catch {
-    health.value = null
-  }
+  const current = ++session
+  clearTimeout(timer)
+  request++
+  authorized.value = false
+  project.value = null
+  content.value = {}
+  list.value = []
+  brands.value = null
+  listError.value = ''
+  error.value = ''
+  api('/health').then(data => { health.value = data }).catch(() => { health.value = null })
+  await refreshSidebar()
+  if (current !== session || !authorized.value) return
+  refreshBrands()
+  refresh()
 }
 
 onMounted(() => {
+  narrowScreen.addEventListener('change', fitComparison)
+  localStorage.removeItem(storage + ':projects')
   connect()
-  refresh()
-  backgroundTimer = setInterval(() => refreshSidebar(), 4000)
+  backgroundTimer = setInterval(() => {
+    if (!listLoading.value && list.value.some(item => ['queued', 'running', 'publishing'].includes(item.status))) {
+      refreshSidebar()
+    }
+  }, 4000)
 })
 onUnmounted(() => {
+  narrowScreen.removeEventListener('change', fitComparison)
   clearTimeout(timer)
   clearInterval(backgroundTimer)
   request++
+  listRequest++
+  session++
 })
 </script>
 
@@ -189,19 +248,27 @@ onUnmounted(() => {
     <aside>
       <div class="brand"><span><PawPrint :size="22" /></span>宠物创作工作台</div>
       <button id="new-btn" class="primary" :disabled="busy" @click="openProject('')"><Plus />新建项目</button>
-      <div class="list-heading">最近项目</div>
+      <form class="open-project" @submit.prevent="openProject(projectId)">
+        <input id="project-id" v-model.trim="projectId" aria-label="项目 ID" placeholder="粘贴项目 ID" required pattern="[A-Za-z0-9_\-]+">
+        <button id="open-project" :disabled="busy || !authorized">打开</button>
+      </form>
+      <div class="list-heading row between">
+        最近项目
+        <button id="refresh-projects" aria-label="刷新项目列表" title="刷新项目列表" class="ghost" :disabled="listLoading || busy" @click="refreshList"><RefreshCw /></button>
+      </div>
       <div class="project-list">
         <button v-for="item in list" :key="item.id" class="project" :class="{ selected: item.id === active }"
                 :disabled="busy" @click="openProject(item.id)">
-          <Folder /><span><strong>{{ item.title }}</strong><small :class="{ warn: item.failed }">{{ item.status }}</small></span>
+          <Folder /><span><strong>{{ item.title }}</strong><small>{{ item.brand_name }} · {{ progress(item)[1] }}</small></span>
         </button>
-        <p v-if="!list.length" class="empty muted">新建的项目会显示在这里</p>
+        <p v-if="!list.length && !listError && !listLoading" class="empty muted">暂无项目，点击「新建项目」开始创作</p>
       </div>
+      <Credentials :busy="busy" @change="connect" />
       <div class="connection">
         <div class="row"><i :class="{ online: health }"></i>{{ health?.database === 'mock' ? '本地模拟服务' : health ? '服务已连接' : '服务未连接' }}</div>
         <small v-if="health?.database === 'mock'">{{ health.llm === 'local' ? '离线写稿' : health.llm }} · {{ health.image_model === 'local' || !health.image_model ? '模板配图' : health.image_model }}</small>
         <small v-if="health?.database === 'mock'">重启模拟服务会清空项目</small>
-        <button v-if="!health" class="ghost" @click="connect(); refresh()">重新连接</button>
+        <button v-if="!health" class="ghost" @click="connect">重新连接</button>
       </div>
     </aside>
     <main>
@@ -217,11 +284,23 @@ onUnmounted(() => {
             <span><Check v-if="stage[0] > index" /><component :is="icon" v-else /></span>{{ label }}
           </div>
         </nav>
-        <div v-if="error" class="notice warn" role="alert"><CircleAlert />{{ error }}</div>
-        <Brief v-if="!active" :busy="busy" :mock="health?.database === 'mock'" @create="create" @error="error = $event" />
+        <div v-if="listError || error" class="notice warn" role="alert"><CircleAlert />{{ listError || error }}</div>
+        <section v-if="!authorized" class="panel waiting">
+          <p v-if="listError">请检查侧边栏的访问凭据，或刷新项目列表。</p>
+          <LoaderCircle v-else class="spin" />
+        </section>
+        <Brief v-else-if="!active && brands" ref="briefForm" :brands="brands" :busy="busy" :mock="health?.database === 'mock'" @create="create" @error="error = $event" />
+        <div v-else-if="!active" class="panel waiting"><button @click="refreshBrands">重新加载品牌</button></div>
         <div v-else-if="loading" class="panel waiting"><LoaderCircle class="spin" />读取项目中</div>
         <div v-else-if="!project" class="panel waiting"><button @click="refresh">重新加载</button></div>
-        <div v-else-if="project.status === 'failed'" class="panel"><h2>任务失败</h2><p class="warn">{{ project.last_error }}</p></div>
+        <div v-else-if="project.status === 'failed'" class="panel">
+          <h2>任务失败</h2><p class="warn">{{ project.last_error }}</p>
+          <div class="actions">
+            <button :disabled="busy || loading" @click="refresh">刷新状态</button>
+            <button @click="collapsed = false">返回项目列表</button>
+            <button class="primary" @click="openProject('')">新建项目</button>
+          </div>
+        </div>
         <section v-else-if="content.batch" class="panel">
           <div class="row between">
             <h2>选择一个选题</h2>
@@ -235,7 +314,7 @@ onUnmounted(() => {
             <button :data-topic="topic.id" :disabled="busy" @click="choose(topic)">选用此题<ArrowRight /></button>
           </article>
         </section>
-        <Review v-else-if="content.draft" :key="task.id" :draft="content.draft" :project="project" :busy="busy"
+        <Review v-else-if="content.draft" :key="task.id" :draft="content.draft" :versions="content.versions" :project="project" :busy="busy"
                 @decision="decide('drafts', $event)" @error="error = $event" />
         <section v-else-if="task?.type === 'generation_retry'" class="panel">
           <h2>部分成品制作失败</h2>
@@ -255,14 +334,10 @@ onUnmounted(() => {
         </section>
         <Preview v-else-if="content.preview" :key="task.id" :preview="content.preview" :project-id="active" :busy="busy"
                  :mock="health?.database === 'mock'" @decision="decide('releases', $event)" @error="error = $event" />
-        <section v-else-if="content.publications" class="panel">
-          <h2>{{ content.publications[0]?.mode === 'manual' ? '导出素材包' : health?.database === 'mock' ? '模拟发布结果' : '发布结果' }}</h2>
-          <article v-for="pub in content.publications" :key="pub.id" class="topic">
-            <div><h3>{{ channels[pub.channel] }}</h3><p class="muted">{{ statusText[pub.status] || pub.status }} {{ pub.error?.message }}</p></div>
-            <a v-if="pub.export_asset_id" class="button primary" :href="'/api/v1/assets/' + pub.export_asset_id + '/download'" download>下载 ZIP</a>
-            <button v-else-if="pub.mode === 'manual'" class="primary" :data-export="pub.id" :disabled="busy" @click="exportZip(pub)">生成 ZIP</button>
-          </article>
-        </section>
+        <Publications v-else-if="content.publications" :items="content.publications" :busy="busy"
+                      :mock="health?.database === 'mock'" @action="publicationAction"
+                      @download="pub => run(() => downloadZip(pub.export_asset_id, pub.channel))"
+                      @replan="replan" />
         <section v-else class="panel waiting" role="status">
           <LoaderCircle class="spin" /><h2>{{ stage[1] }}…</h2>
           <p class="muted">可切换项目，进度会自动更新</p>

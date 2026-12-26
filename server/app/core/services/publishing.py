@@ -56,19 +56,23 @@ def build_archive(preview, publication, storage: FileStorage) -> bytes:
 
 def validate_link(publication, url: str) -> None:
     """
-    验证回填链接的 HTTPS 格式与平台域名。已回填的记录只能重复提交原链接。
+    验证回填链接的 HTTPS 格式与平台域名。
 
     Args:
         publication: 渠道发布记录，包含平台任务号和当前状态。
         url: 运营回填的作品 HTTPS 链接。
     """
-    parsed = urlparse(url)
-    require(parsed.scheme == "https" and bool(parsed.netloc), "invalid_publication_url", "作品链接必须是有效 HTTPS 地址", status_code=422)
+    try:
+        parsed = urlparse(url)
+        valid = (parsed.scheme == "https" and bool(parsed.hostname) and not parsed.username
+                 and parsed.password is None and parsed.port in (None, 443)
+                 and not any(c.isspace() or c == "\\" for c in url))
+    except ValueError:
+        valid = False
+    require(valid, "invalid_publication_url", "作品链接必须是有效 HTTPS 地址", status_code=422)
     host = (parsed.hostname or "").lower()
     allowed = ("xiaohongshu.com", "xhslink.com") if publication["channel"] == "xhs" else ("mp.weixin.qq.com",)
     require(any(host == domain or host.endswith("." + domain) for domain in allowed), "publication_channel_mismatch", "链接域名与发布渠道不匹配", status_code=422)
-    if publication["status"] == "succeeded":
-        require(publication["manual_url"] == url, "publication_already_backfilled", "该渠道已回填其他链接")
 
 
 class PublishingService(BaseService):
@@ -253,6 +257,8 @@ class PublishingService(BaseService):
                     )
                 publication_ids[channel] = publication_id
             project_status = "awaiting_export" if plan["mode"] == "manual" else "publishing"
+            if await self._all_succeeded(conn, plan["id"]):
+                project_status = "published"
             await conn.execute("UPDATE projects SET status = %s, current_stage = 'publications_registered', updated_at = now() WHERE id = %s", (project_status, project_id))
             await conn.execute("UPDATE workflow_runs SET status = 'completed', current_node = 'END', updated_at = now() WHERE project_id = %s", (project_id,))
         return publication_ids
@@ -310,20 +316,55 @@ class PublishingService(BaseService):
         return {"publication_id": publication_id, "asset": asset, "duplicate": False, "status": "awaiting_backfill"}
 
     async def backfill(self, publication_id: str, url: str, operator_id: str) -> dict[str, Any]:
-        """记录手动发布链接，并避免覆盖已登记的链接。"""
-        publication = await self.get_publication(publication_id)
-        require(publication["mode"] == "manual" and publication["status"] in {"awaiting_backfill", "succeeded"}, "backfill_not_allowed", "手动导出后才可回填链接")
-        validate_link(publication, url)
-        if publication["status"] == "succeeded":
-            require(publication["manual_url"] == url, "publication_already_backfilled", "该渠道已回填其他链接")
-            return publication
-        await self.db.execute(
-            "UPDATE publications SET status = 'succeeded', manual_url = %s, backfilled_by = %s, backfilled_at = now(), receipt = %s, updated_at = now() WHERE id = %s AND status = 'awaiting_backfill'",
-            (url, operator_id, Jsonb({"method": "manual_backfill", "verified_by": operator_id}), publication_id),
+        """保存或修正手动发布链接，重复提交同一地址时保留原回执。"""
+        url = url.strip()
+        async with self.db.transaction() as conn:
+            cursor = await conn.execute("SELECT * FROM publications WHERE id = %s FOR UPDATE", (publication_id,))
+            publication = await cursor.fetchone()
+            require(publication is not None, "publication_not_found", "发布记录不存在", status_code=404)
+            require(publication["mode"] == "manual" and publication["status"] in {"awaiting_backfill", "succeeded"},
+                    "backfill_not_allowed", "手动导出后才可回填链接")
+            validate_link(publication, url)
+            if publication["manual_url"] != url:
+                await conn.execute(
+                    "UPDATE publications SET status = 'succeeded', manual_url = %s, backfilled_by = %s, "
+                    "backfilled_at = now(), receipt = %s, updated_at = now() WHERE id = %s",
+                    (url, operator_id, Jsonb({"method": "manual_backfill", "verified_by": operator_id}), publication_id),
+                )
+        return await self._updated_publication(publication_id)
+
+    async def _all_succeeded(self, conn, plan_id: str) -> bool:
+        """按本次计划选中的渠道和账号汇总，包含复用的成功记录。"""
+        cursor = await conn.execute(
+            """
+            SELECT count(*) = jsonb_array_length(plan.channels) AND bool_and(pub.status = 'succeeded') AS complete
+            FROM publish_plans plan JOIN publications pub ON pub.release_id = plan.release_id
+                AND plan.channels ? pub.channel
+                AND pub.target_account_id IS NOT DISTINCT FROM (plan.account_ids->>pub.channel)
+                AND pub.status NOT IN ('cancelled', 'invalidated')
+            WHERE plan.id = %s GROUP BY plan.id
+            """,
+            (plan_id,),
         )
-        result = await self.get_publication(publication_id)
-        require(result["manual_url"] == url, "publication_already_backfilled", "该渠道已回填其他链接")
-        return result
+        row = await cursor.fetchone()
+        return bool(row and row["complete"])
+
+    async def _updated_publication(self, publication_id: str) -> dict[str, Any]:
+        """仅在全部有效渠道成功时完成项目，避免旧回执覆盖重新预览的状态。"""
+        publication = await self.get_publication(publication_id)
+        async with self.db.transaction() as conn:
+            cursor = await conn.execute(
+                "SELECT id FROM publish_plans WHERE release_id = %s AND status = 'confirmed'",
+                (publication["release_id"],),
+            )
+            plan = await cursor.fetchone()
+            if plan and await self._all_succeeded(conn, plan["id"]):
+                await conn.execute(
+                    "UPDATE projects SET status = 'published', updated_at = now() "
+                    "WHERE id = %s AND current_stage = 'publications_registered'",
+                    (publication["project_id"],),
+                )
+        return publication
 
     async def execute(self, publication_id: str) -> dict[str, Any]:
         """
@@ -397,7 +438,7 @@ class PublishingService(BaseService):
             )
         except Exception as exc:
             await self.db.execute("UPDATE publications SET status = 'result_unknown', error = %s, updated_at = now() WHERE id = %s AND status IN ('processing', 'result_unknown')", (Jsonb({"code": "receipt_check_failed", "message": str(exc)}), publication["id"]))
-        return await self.get_publication(publication["id"])
+        return await self._updated_publication(publication["id"])
 
     async def refresh_receipt(self, publication_id: str) -> dict[str, Any]:
         """仅对进行中或结果未知的任务刷新平台回执。"""
@@ -423,6 +464,8 @@ class PublishingService(BaseService):
             require(publication["mode"] == "auto" and publication["status"] == "failed", "publication_retry_not_allowed", "只有明确失败且未获平台受理的渠道可以重试")
             # 有平台任务编号代表平台可能已经接收，不能把它当普通失败重新发送。
             require(not publication["platform_task_id"], "receipt_check_required", "平台已受理或结果未知，必须先核对回执，不能重新发送")
+            plan = await conn.execute("SELECT status FROM publish_plans WHERE id = %s", (publication["plan_id"],))
+            require((await plan.fetchone())["status"] == "confirmed", "invalid_publish_plan", "旧发布计划已失效，请重新预览")
             await conn.execute("UPDATE publications SET status = 'queued', error = NULL, updated_at = now() WHERE id = %s", (publication_id,))
             job_id = new_id("job")
             await conn.execute(
@@ -446,9 +489,10 @@ class PublishingService(BaseService):
         """
         require(bool(reason.strip()), "replan_reason_required", "重新预览必须说明内容或账号变化原因", status_code=422)
         async with self.db.transaction() as conn:
-            cursor = await conn.execute("SELECT thread_id FROM workflow_runs WHERE project_id = %s FOR UPDATE", (project_id,))
+            cursor = await conn.execute("SELECT thread_id, status FROM workflow_runs WHERE project_id = %s FOR UPDATE", (project_id,))
             run = await cursor.fetchone()
             require(run is not None, "project_not_found", "创作任务不存在", status_code=404)
+            require(run["status"] == "completed", "stale_release", "请先完成当前预览")
             await conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (run["thread_id"],))
             cursor = await conn.execute("SELECT id FROM releases WHERE id = %s AND project_id = %s", (release_id, project_id))
             require(await cursor.fetchone() is not None, "release_not_found", "成品组合不存在", status_code=404)
@@ -456,9 +500,12 @@ class PublishingService(BaseService):
                 "UPDATE publish_confirmations SET valid = false, invalidated_at = now(), invalidation_reason = %s WHERE project_id = %s AND release_id = %s AND valid = true",
                 (reason, project_id, release_id),
             )
-            await conn.execute("UPDATE publish_plans SET status = 'invalidated' WHERE project_id = %s AND release_id = %s AND status = 'confirmed'", (project_id, release_id))
+            plans = await conn.execute("UPDATE publish_plans SET status = 'invalidated' WHERE project_id = %s AND release_id = %s AND status = 'confirmed'", (project_id, release_id))
+            require(plans.rowcount, "stale_release", "旧确认已失效，请刷新当前预览")
             cursor = await conn.execute(
-                "UPDATE publications SET status = 'invalidated', error = %s, updated_at = now() WHERE project_id = %s AND release_id = %s AND mode = 'auto' AND status = 'queued' RETURNING id",
+                "UPDATE publications SET status = 'invalidated', error = %s, updated_at = now() "
+                "WHERE project_id = %s AND release_id = %s AND mode = 'auto' "
+                "AND status IN ('queued', 'failed') AND platform_task_id IS NULL RETURNING id",
                 (Jsonb({"code": "replan_required", "message": reason}), project_id, release_id),
             )
             invalidated = await cursor.fetchall()
@@ -470,6 +517,7 @@ class PublishingService(BaseService):
                 (job_id, project_id, run["thread_id"], Jsonb({"action": "restart_preview", "release_id": release_id, "operator_id": operator_id, "reason": reason}), f"workflow:{project_id}"),
             )
             await conn.execute("UPDATE projects SET status = 'queued', current_stage = 'reopen_preview', updated_at = now() WHERE id = %s", (project_id,))
+            await conn.execute("UPDATE workflow_runs SET status = 'queued', current_node = 'reopen_preview', updated_at = now() WHERE project_id = %s", (project_id,))
             return {"job_id": job_id, "release_id": release_id, "status": "queued"}
 
     async def get_publication(self, publication_id: str) -> dict[str, Any]:

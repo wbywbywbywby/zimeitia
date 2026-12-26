@@ -11,11 +11,14 @@ import webbrowser
 from pathlib import Path
 
 import httpx
+from fastapi import Depends
 from fastapi.responses import HTMLResponse, RedirectResponse
 
 from run_api import run
+from app.api.dependencies import Operator, current_operator
 from app.main import app
 from app.config import get_settings
+from app.core.errors import DomainError
 from app.mock import DEMO_BRIEF
 
 
@@ -32,11 +35,14 @@ def register_mock_ui(app):
         return RedirectResponse("/ui")
 
     @app.get("/demo", tags=["模拟数据"], summary="查看示例项目和当前待办")
-    async def demo():
+    async def demo(operator: Operator = Depends(current_operator)):
         runtime = app.state.runtime
         project_id = app.state.demo["project_id"]
+        project = await runtime.services.projects.get(project_id)
+        if operator.brand_ids is not None and project["brand_id"] not in operator.brand_ids:
+            raise DomainError("forbidden", "无权访问该品牌资源", status_code=403)
         return {
-            "project": await runtime.services.projects.get(project_id),
+            "project": project,
             "topics": await runtime.services.topics.list_batches(project_id),
             "example_request": {"brand_name": "宠物研究所", "brief": DEMO_BRIEF},
         }

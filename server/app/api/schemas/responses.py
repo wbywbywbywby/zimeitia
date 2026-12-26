@@ -4,6 +4,7 @@
 各接口在路由声明中指定 response_model。列表统一使用 items，项目进度包含待办和版本摘要。
 """
 
+from datetime import datetime
 from typing import Generic, TypeVar
 
 from pydantic import BaseModel, ConfigDict
@@ -13,6 +14,23 @@ T = TypeVar("T")
 
 class Items(BaseModel, Generic[T]):
     items: list[T]
+
+
+class Brand(BaseModel):
+    id: str
+    name: str
+
+
+class ProjectSummary(BaseModel):
+    id: str
+    brand_id: str
+    brand_name: str
+    title: str
+    current_stage: str
+    status: str
+    pending_action: str | None
+    created_at: datetime
+    updated_at: datetime
 
 
 class Record(BaseModel):

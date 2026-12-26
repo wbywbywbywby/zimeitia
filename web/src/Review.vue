@@ -3,18 +3,24 @@ import { computed, reactive, ref, watch } from 'vue'
 
 const props = defineProps({
   draft: { type: Object, required: true },
+  versions: { type: Array, required: true },
   project: { type: Object, required: true },
   busy: Boolean,
 })
 const emit = defineEmits(['decision', 'error'])
+const versionId = ref(props.draft.id)
+const history = computed(() => versionId.value === props.draft.id
+  ? null : props.versions.find(item => item.id === versionId.value))
 const storageKey = 'workbench:review:' + props.draft.id
 const editor = reactive({ title: props.draft.title, body: props.draft.body, feedback: '' })
 const saved = ref(false)
 
 try {
-  const previous = JSON.parse(localStorage.getItem(storageKey))
+  const previous = JSON.parse(sessionStorage.getItem(storageKey) || localStorage.getItem(storageKey))
   if (previous && Object.keys(editor).every(key => typeof previous[key] === 'string')) {
     Object.assign(editor, previous)
+    sessionStorage.setItem(storageKey, JSON.stringify(editor))
+    localStorage.removeItem(storageKey)
     saved.value = true
   }
 } catch {
@@ -32,8 +38,8 @@ const blockedIds = [...new Set(issues.value.map(issue => issue.claim_id).filter(
 watch(editor, () => {
   try {
     saved.value = edited.value || Boolean(editor.feedback)
-    if (saved.value) localStorage.setItem(storageKey, JSON.stringify(editor))
-    else localStorage.removeItem(storageKey)
+    if (saved.value) sessionStorage.setItem(storageKey, JSON.stringify(editor))
+    else sessionStorage.removeItem(storageKey)
   } catch {
     saved.value = false
     emit('error', '本地保存失败，请检查浏览器存储空间。')
@@ -46,6 +52,7 @@ function restore() {
 }
 
 function submit(action, feedback = null, sources = []) {
+  if (versionId.value !== props.draft.id || props.project.pending_action?.target_id !== props.draft.id) return
   if (props.busy || !allowed.value.includes(action)) return
   if (action === 'approve' && (edited.value || !passed.value)) return
   emit('decision', {
@@ -105,16 +112,29 @@ function supplement() {
     <div class="row between">
       <div class="row">
         <h2>审稿</h2>
-        <span class="muted">第 {{ draft.version_no }} 版</span>
-        <span v-if="passed" class="ok">原稿核查通过</span>
-        <span v-else class="warn">原稿核查未通过</span>
+        <select v-if="versions.length > 1" id="version-select" v-model="versionId" aria-label="稿件版本" :disabled="busy">
+          <option v-for="item in versions" :key="item.id" :value="item.id">
+            第 {{ item.version_no }} 版 · {{ item.id === draft.id ? '当前待审' : '历史只读' }}
+          </option>
+        </select>
+        <span v-else class="muted">第 {{ draft.version_no }} 版</span>
+        <template v-if="!history">
+          <span v-if="passed" class="ok">原稿核查通过</span>
+          <span v-else class="warn">原稿核查未通过</span>
+        </template>
       </div>
-      <div class="row">
-        <span v-if="saved" class="muted" role="status">已保存到本机</span>
+      <button v-if="history" class="ghost" @click="versionId = draft.id">返回当前待审版</button>
+      <div v-else class="row">
+        <span v-if="saved" class="muted" role="status">已保存到当前标签页</span>
         <button v-if="edited" class="ghost" :disabled="busy" @click="restore">恢复原稿</button>
       </div>
     </div>
 
+    <article v-if="history" class="history">
+      <h3 id="history-title">{{ history.title }}</h3>
+      <p id="history-body">{{ history.body }}</p>
+    </article>
+    <template v-else>
     <div v-if="issues.length" class="issues">
       <div v-for="(issue, index) in issues" :key="index">
         <p v-if="claimText(issue.claim_id)">{{ claimText(issue.claim_id) }}</p>
@@ -170,6 +190,7 @@ function supplement() {
           @click="submit('approve')">批准并制作成品</button>
       </div>
     </div>
+    </template>
   </section>
 </template>
 
@@ -183,6 +204,10 @@ function supplement() {
   align-items: center;
   flex-wrap: wrap;
 }
+#version-select { width: auto; max-width: 100%; margin: 0 }
+.history { border-top: 1px solid var(--line); padding-top: 20px; min-width: 0 }
+.history h3 { font-size: 21px }
+.history p { margin-top: 16px; white-space: pre-wrap; line-height: 1.9; overflow-wrap: anywhere }
 .issues {
   display: grid;
   gap: 12px;

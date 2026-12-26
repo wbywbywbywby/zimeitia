@@ -5,9 +5,11 @@ Pydantic 在调用接口前检查字段类型、必填项和允许值。
 项目归属、待办时效和版本一致性由具体业务服务检查。
 """
 
+from datetime import date
 from typing import Literal
+from urllib.parse import urlparse
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class InputModel(BaseModel):
@@ -24,6 +26,34 @@ class SourceInput(InputModel):
     applicable_species: list[str] = Field(default_factory=list, description="明确适用的物种")
     verified: bool = Field(default=False, description="是否已核对原始资料；模型建议资料必须为 false")
     verification_note: str | None = Field(default=None, description="核验说明；以‘冲突’开头表示资料冲突")
+
+    @field_validator("title", "source_type")
+    @classmethod
+    def required_text(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("请填写资料标题和类型")
+        return value
+
+    @field_validator("url")
+    @classmethod
+    def source_url(cls, value: str | None) -> str | None:
+        if value:
+            parsed = urlparse(value)
+            if parsed.scheme not in {"http", "https"} or not parsed.hostname or any(c.isspace() for c in value):
+                raise ValueError("请输入有效的 HTTP(S) 资料链接")
+        return value
+
+    @field_validator("published_at")
+    @classmethod
+    def source_date(cls, value: str | None) -> str | None:
+        if value:
+            try:
+                if date.fromisoformat(value).isoformat() == value:
+                    return value
+            except ValueError:
+                pass
+            raise ValueError("请填写有效日期，格式为 YYYY-MM-DD")
+        return value
 
 
 class BriefInput(InputModel):

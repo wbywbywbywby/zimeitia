@@ -133,6 +133,7 @@ class ManuscriptService(BaseService):
                 (version_id, project_id, parent_id, row["version_no"], source_set_id,
                  generated["title"], generated["body"], Jsonb(generated["claims"])),
             )
+            await conn.execute("UPDATE projects SET updated_at = now() WHERE id = %s", (project_id,))
         return await self.get(version_id)
 
     async def list_versions(self, project_id: str) -> list[dict[str, Any]]:

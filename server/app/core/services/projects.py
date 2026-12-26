@@ -25,6 +25,49 @@ class ProjectService(BaseService):
         super().__init__(db)
         self.publisher_provider = publisher_provider
 
+    async def list_projects(self, brand_ids: list[str] | None, status: str | None, limit: int) -> list[dict[str, Any]]:
+        """按品牌范围过滤后取最近更新的项目，每个项目只返回一个摘要。"""
+        return await self.db.fetch_all(
+            """
+            SELECT p.id, p.brand_id, b.name AS brand_name, p.status, p.current_stage,
+                   p.created_at, p.updated_at,
+                   COALESCE(m.title, p.brief->>'requirements', b.name) AS title,
+                   t.type AS pending_action
+            FROM projects p JOIN brands b ON b.id = p.brand_id
+            LEFT JOIN LATERAL (
+                SELECT title FROM manuscript_versions WHERE project_id = p.id ORDER BY version_no DESC LIMIT 1
+            ) m ON true
+            LEFT JOIN LATERAL (
+                SELECT type FROM review_tasks WHERE project_id = p.id AND status = 'pending'
+                ORDER BY created_at DESC, id DESC LIMIT 1
+            ) t ON true
+            WHERE (%s::text[] IS NULL OR p.brand_id = ANY(%s))
+              AND (%s::text IS NULL OR p.status = %s)
+            ORDER BY p.updated_at DESC, p.id DESC
+            LIMIT %s
+            """,
+            (brand_ids, brand_ids, status, status, limit),
+        )
+
+    async def list_brands(self, brand_ids: list[str] | None) -> list[dict[str, Any]]:
+        """列出操作人可使用的品牌。"""
+        return await self.db.fetch_all(
+            "SELECT id, name FROM brands WHERE %s::text[] IS NULL OR id = ANY(%s) ORDER BY name, id",
+            (brand_ids, brand_ids),
+        )
+
+    async def resource_brand_id(self, resource: str, resource_id: str) -> str | None:
+        """通过资源所属项目检查品牌范围，资源不存在时返回空。"""
+        queries = {
+            "project_id": "SELECT brand_id FROM projects WHERE id = %s",
+            "release_id": "SELECT p.brand_id FROM releases r JOIN projects p ON p.id = r.project_id WHERE r.id = %s",
+            "publication_id": "SELECT p.brand_id FROM publications r JOIN projects p ON p.id = r.project_id WHERE r.id = %s",
+            "asset_id": "SELECT p.brand_id FROM assets a JOIN projects p ON p.id = a.project_id WHERE a.id = %s",
+            "job_id": "SELECT p.brand_id FROM jobs j JOIN projects p ON p.id = j.project_id WHERE j.id = %s",
+        }
+        row = await self.db.fetch_one(queries[resource], (resource_id,))
+        return row["brand_id"] if row else None
+
     async def create(self, brief: dict[str, Any], brand_name: str, brand_id: str | None = None) -> dict[str, Any]:
         """
         创建创作项目，登记工作流和第一条后台任务。

@@ -8,6 +8,7 @@ import pytest
 from PIL import Image
 
 from app.config import Settings
+from app.core.channels.xiaohongshu.production import CardBatch
 from app.infrastructure.rendering import CardRenderer, RenderError
 from app.infrastructure.rendering.prompts import build_image_prompt
 
@@ -26,6 +27,20 @@ def make_card(kind):
         "text": "先让猫熟悉航空箱，再收拾出门用品。",
         "source_excerpt": "出门前先熟悉环境。", "visual_brief": BRIEF,
     }
+
+
+@pytest.mark.parametrize("override, expected", [("黑猫，戴红色项圈", "黑猫，戴红色项圈"), (None, CHARACTER)])
+async def test_project_appearance_overrides_brand_only_for_this_batch(override, expected):
+    brand = {"pet_appearances": {"猫": CHARACTER}}
+    card = make_card("cover")
+    batch = CardBatch(
+        plan={"cards": [card]}, errors={}, reusable={}, brand=brand,
+        brief={"species": "猫", "pet_appearance": override}, medical=False, evidence_count=0,
+    )
+    renderer = SimpleNamespace(render_card=AsyncMock(return_value=(b"", {})))
+    await batch.render(renderer, card)
+    assert renderer.render_card.call_args.kwargs["character"] == expected
+    assert brand["pet_appearances"]["猫"] == CHARACTER
 
 
 def test_prompt_uses_only_visual_brief_and_fixed_appearance():

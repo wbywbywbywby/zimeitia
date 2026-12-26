@@ -70,17 +70,11 @@ async def current_operator(
         raise DomainError("unauthorized", "请配置操作人凭据", status_code=401)
 
     if operator.brand_ids is not None:
-        queries = {
-            "project_id": "SELECT brand_id FROM projects WHERE id = %s",
-            "release_id": "SELECT p.brand_id FROM releases r JOIN projects p ON p.id = r.project_id WHERE r.id = %s",
-            "publication_id": "SELECT p.brand_id FROM publications r JOIN projects p ON p.id = r.project_id WHERE r.id = %s",
-            "asset_id": "SELECT p.brand_id FROM assets a JOIN projects p ON p.id = a.project_id WHERE a.id = %s",
-            "job_id": "SELECT p.brand_id FROM jobs j JOIN projects p ON p.id = j.project_id WHERE j.id = %s",
-        }
-        for name, query in queries.items():
+        projects = request.app.state.runtime.services.projects
+        for name in ("project_id", "release_id", "publication_id", "asset_id", "job_id"):
             if name in request.path_params:
-                row = await request.app.state.runtime.db.fetch_one(query, (request.path_params[name],))
-                if not row or row["brand_id"] not in operator.brand_ids:
+                brand_id = await projects.resource_brand_id(name, request.path_params[name])
+                if brand_id not in operator.brand_ids:
                     raise DomainError("forbidden", "无权访问该品牌资源", status_code=403)
     return operator
 
@@ -93,5 +87,8 @@ def check_verified_sources(operator: Operator, sources) -> None:
         operator: 由身份依赖解析出的操作人及权限。
         sources: 请求中携带的来源资料。
     """
-    if operator.role == "operator" and any(source.verified for source in sources):
-        raise DomainError("forbidden", "核验资料需要 veterinary 或 admin 权限", status_code=403)
+    if operator.role == "operator":
+        for index, source in enumerate(sources):
+            if source.verified:
+                raise DomainError("forbidden", "核验资料需要 veterinary 或 admin 权限", status_code=403,
+                                  details={"source_index": index})

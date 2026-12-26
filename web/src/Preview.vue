@@ -1,7 +1,7 @@
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { ChevronLeft, ChevronRight, Download, Send, X } from '@lucide/vue'
-import { api, projects, channels } from './api'
+import { api, projects, channels, fetchAsset } from './api'
 
 const props = defineProps({ preview: Object, projectId: String, busy: Boolean, mock: Boolean })
 const emit = defineEmits(['decision', 'error'])
@@ -9,12 +9,30 @@ const tab = ref('xhs')
 const viewed = ref(false)
 const page = ref(0)
 const images = computed(() => [...props.preview.xhs.images].sort((a,b) => a.page_no - b.page_no))
+const imageUrl = ref('')
+watch(() => images.value[page.value].id, async (id, previous, onCleanup) => {
+  const controller = new AbortController()
+  onCleanup(() => {
+    controller.abort()
+    if (imageUrl.value) URL.revokeObjectURL(imageUrl.value)
+    imageUrl.value = ''
+  })
+  try {
+    const { blob } = await fetchAsset(id, controller.signal)
+    if (!controller.signal.aborted) imageUrl.value = URL.createObjectURL(blob)
+  } catch (error) {
+    if (!controller.signal.aborted) emit('error', error.message)
+  }
+}, { immediate: true })
 const dialog = ref(null)
 const mode = ref('manual')
 const selected = ref(Object.keys(channels))
-const accounts = ref({})
+const accounts = ref({ xhs: [], wechat: [] })
+const accountIds = ref({})
 const confirmed = ref(false)
 const loading = ref(false)
+const canSubmit = computed(() => selected.value.length > 0 && (mode.value === 'manual' ||
+  (confirmed.value && selected.value.every(channel => accountIds.value[channel]))))
 
 async function confirmRelease(action) {
   if (!viewed.value) {
@@ -29,7 +47,11 @@ async function confirmRelease(action) {
     loading.value = true
     try {
       const { items } = await api(projects + '/' + props.projectId + '/accounts')
-      accounts.value = Object.fromEntries(items.filter(item => item.authorized).map(item => [item.channel, item]))
+      for (const channel of Object.keys(channels)) {
+        const available = items.filter(item => item.channel === channel && item.authorized)
+        accounts.value[channel] = available
+        accountIds.value[channel] = available.length === 1 ? available[0].id : ''
+      }
     } catch (error) {
       emit('error', error.message)
       return
@@ -41,8 +63,12 @@ async function confirmRelease(action) {
 }
 
 function submit() {
+  if (!canSubmit.value || props.busy) return
   const auto = mode.value === 'auto'
-  const account_ids = auto ? Object.fromEntries(selected.value.map(channel => [channel, accounts.value[channel].id])) : {}
+  const account_ids = {}
+  if (auto) {
+    for (const channel of selected.value) account_ids[channel] = accountIds.value[channel]
+  }
   dialog.value.close()
   emit('decision', {
     action: mode.value, release_id: props.preview.id, channels: selected.value,
@@ -63,7 +89,7 @@ function submit() {
     </div>
     <div v-if="tab === 'xhs'" class="cards">
       <div class="viewer">
-        <img :src="'/api/v1/assets/' + images[page].id + '/download'" :alt="'小红书卡片第 ' + (page + 1) + ' 页'">
+        <img v-if="imageUrl" :src="imageUrl" :alt="'小红书卡片第 ' + (page + 1) + ' 页'">
         <div class="row">
           <button aria-label="上一页" :disabled="page === 0" @click="page--"><ChevronLeft /></button>
           {{ page + 1 }} / {{ images.length }}
@@ -87,18 +113,29 @@ function submit() {
         <h2>{{ mode === 'manual' ? '确认导出内容' : mock ? '确认模拟发布' : '确认自动发布' }}</h2>
         <button class="ghost" aria-label="关闭" @click="dialog.close()"><X /></button>
       </div>
-      <label v-for="(name, channel) in channels" :key="channel" class="choice">
-        <input type="checkbox" v-model="selected" :value="channel">
-        <span><strong>{{ name }}</strong> {{ mode === 'auto' ? accounts[channel]?.name || '无可用账号' : '' }}
-          <small>{{ preview[channel].title }}</small></span>
-      </label>
+      <div v-for="(name, channel) in channels" :key="channel">
+        <label class="choice">
+          <input type="checkbox" v-model="selected" :value="channel" @change="confirmed = false">
+          <span><strong>{{ name }}</strong><small>{{ preview[channel].title }}</small></span>
+        </label>
+        <label v-if="mode === 'auto'" class="account">
+          {{ name }}账号
+          <select :id="'account-' + channel" v-model="accountIds[channel]" :disabled="!selected.includes(channel) || !accounts[channel].length"
+                  @change="confirmed = false">
+            <option value="" disabled>{{ accounts[channel].length ? '请选择账号' : '无已授权账号' }}</option>
+            <option v-for="account in accounts[channel]" :key="account.id" :value="account.id">
+              {{ account.name }} · {{ account.provider }}
+            </option>
+          </select>
+        </label>
+      </div>
       <label v-if="mode === 'auto'" class="choice">
         <input type="checkbox" id="publish-confirm" v-model="confirmed">
         我已核对平台、账号和内容，确认{{ mock ? '模拟' : '' }}发布
       </label>
       <div class="actions">
         <button @click="dialog.close()">取消</button>
-        <button id="confirm-btn" class="primary" :disabled="busy || !selected.length || (mode === 'auto' && (!confirmed || selected.some(c => !accounts[c])))" @click="submit">
+        <button id="confirm-btn" class="primary" :disabled="busy || !canSubmit" @click="submit">
           {{ mode === 'manual' ? '确认导出' : mock ? '模拟发布' : '确认发布' }}
         </button>
       </div>
@@ -122,4 +159,5 @@ dialog { border: none; border-radius: 14px; width: 490px; padding: 28px; color: 
 dialog::backdrop { background: #15252966 }
 .choice { display: flex; gap: 12px; margin-top: 20px; align-items: flex-start }
 .choice small { display: block; margin-top: 6px; color: #687578 }
+.account { margin: 10px 0 0 28px; color: #526368 }
 </style>

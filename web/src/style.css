@@ -73,7 +73,11 @@ aside {
 .brand span { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 10px; background: #e2f2ed; color: var(--accent) }
 .brand svg { width: 22px; height: 22px }
 #new-btn { height: 43px; font-size: 15px; margin-top: 16px }
-.list-heading { color: #718083; font-size: 13px; margin: 30px 10px 12px }
+.open-project { display: flex; gap: 6px; margin: 14px 0 0 }
+.open-project input { margin: 0; min-width: 0; font-size: 13px; padding: 8px }
+.open-project button { padding: 0 10px }
+.list-heading { color: #718083; font-size: 13px; margin: 16px 4px 4px 10px }
+#credentials-btn { justify-content: flex-start; margin: 8px 0 }
 .project-list { flex: 1; overflow: auto }
 .project {
   width: 100%;
@@ -89,7 +93,7 @@ aside {
 .project span { min-width: 0 }
 .project svg { margin-top: 3px; color: #768484 }
 .project strong, header strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 550 }
-.project small { font-weight: 400; font-size: 13px }
+.project small { display: block; font-weight: 400; font-size: 13px; overflow: hidden; text-overflow: ellipsis }
 .project.selected { color: var(--accent); background: #e9f5f1 }
 .project.selected svg { color: var(--accent) }
 .empty { padding: 0 10px; font-size: 13px }
@@ -135,4 +139,16 @@ nav .done:not(:last-child)::after { background: #8ebdb1 }
   nav div { flex-direction: column; flex: 1; gap: 4px }
   nav div::after { display: none }
   .actions { flex-wrap: wrap }
+}
+@media (max-width: 600px) {
+  /* 多版本审稿时让正文独占一行，侧栏可用原有按钮展开。 */
+  .layout:has(#version-select) { grid-template-columns: minmax(0, 1fr) }
+  .layout:has(#version-select) aside { position: fixed; left: 0; top: 72px; height: calc(100vh - 72px); width: 220px; z-index: 1 }
+  .layout:has(#version-select) header { padding: 0 12px; gap: 6px }
+  .layout:has(#version-select) header strong { min-width: 0 }
+  .layout:has(#version-select) header .muted { display: none }
+  .layout:has(#version-select) .workspace { padding: 14px 10px }
+  .layout:has(#version-select) nav { margin-bottom: 16px; font-size: 12px }
+  .layout:has(#version-select) .review { padding: 16px }
+  .layout:has(#version-select) .review .grid { grid-template-columns: minmax(0, 1fr) }
 }

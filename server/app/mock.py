@@ -15,9 +15,9 @@ from langgraph.checkpoint.memory import InMemorySaver
 from app.config import Settings, get_settings
 from app.core.channels.wechat.service import render_article
 from app.core.channels.xiaohongshu.production import prepare_cards
-from app.core.errors import require
+from app.core.errors import DomainError, require
 from app.core.graph import build_graph
-from app.core.ids import iso_now, new_id
+from app.core.ids import iso_now, new_id, stable_id
 from app.core.runner import WorkflowRunner
 from app.core.services.evidence import VERIFIED_TYPES
 from app.core.services.manuscripts import prepare_draft
@@ -63,13 +63,14 @@ class MockRuntime:
         """
         创建模拟环境，准备临时文件目录、内存记录、工作流及后台协程。
         """
+        model_settings = get_settings()
         self.settings = Settings.model_construct(
-            operator_keys={}, api_key=None, publisher_provider="test", llm_provider="local"
+            operator_keys=model_settings.operator_keys, api_key=model_settings.api_key,
+            publisher_provider="test", llm_provider="local",
         )
         self.temp = TemporaryDirectory(prefix="zimeitiai-mock-")
         self.storage = FileStorage(Path(self.temp.name))
         # 文字和图片各自读取模型配置，模拟数据和发布器保留在本地。
-        model_settings = get_settings()
         self.llm = build_llm(model_settings)
         self.local_model = LocalLLM()
         self.demo_project_id = None
@@ -87,6 +88,8 @@ class MockRuntime:
         self.decisions = {}
         self.products = {}
         self.releases = {}
+        self.plans = {}
+        self.confirmations = {}
         self.publications = {}
         self.assets = {}
         self.services = MockServices(self)
@@ -114,14 +117,16 @@ class MockRuntime:
         Args:
             project_id: 本次创作任务的编号。
             action: 本次操作的名称。
-            payload: 启动时为空，恢复时为人工决定，重新预览时为成品组合编号。
+            payload: 恢复时为人工决定，重新预览时为成品组合编号，发布时为发布记录编号。
 
         Returns:
             可供进度查询使用的任务编号。
         """
         job_id = new_id("job")
-        self.jobs[job_id] = dict(id=job_id, project_id=project_id, job_type="workflow",
-                                 status="queued", attempts=0, payload={"action": action})
+        publication = action == "publication"
+        self.jobs[job_id] = dict(id=job_id, project_id=project_id, job_type="publication" if publication else "workflow",
+                                 status="queued", attempts=0,
+                                 payload={"publication_id": payload} if publication else {"action": action})
         self.queue.put_nowait((job_id, payload))
         return job_id
 
@@ -136,12 +141,17 @@ class MockRuntime:
             # 队列只传编号和执行参数，项目进度由同一份内存记录提供给 API。
             job_id, payload = await self.queue.get()
             job = self.jobs[job_id]
+            if job["status"] == "cancelled":
+                self.queue.task_done()
+                continue
             project = self.projects[job["project_id"]]
             args = (project["id"], project["thread_id"])
             job.update(status="running", attempts=1)
             try:
-                action = job["payload"]["action"]
-                if action == "start":
+                action = job["payload"].get("action")
+                if job["job_type"] == "publication":
+                    await self.services.publishing.execute(payload)
+                elif action == "start":
                     await self.runner.start(*args, project["brief"])
                 elif action == "restart_preview":
                     await self.runner.restart_preview(*args, payload)
@@ -152,7 +162,9 @@ class MockRuntime:
                 logging.exception("模拟任务执行失败")
                 # 模拟运行没有业务数据库，直接更新内存记录供页面查询。
                 job.update(status="failed", last_error=str(exc))
-                project.update(status="failed", workflow_status="failed", last_error=str(exc))
+                if job["job_type"] == "workflow":
+                    project.update(status="failed", workflow_status="failed", current_stage="workflow_failed",
+                                   last_error=str(exc), updated_at=iso_now())
             finally:
                 self.queue.task_done()
 
@@ -197,6 +209,45 @@ class MockService:
 
 
 class MockProjects(MockService):
+    async def list_projects(self, brand_ids, status, limit):
+        """按品牌范围筛选并返回最近更新的项目摘要。"""
+        projects = [
+            p for p in self.data.projects.values()
+            if (brand_ids is None or p["brand_id"] in brand_ids) and (status is None or p["status"] == status)
+        ]
+        projects.sort(key=lambda p: (p["updated_at"], p["id"]), reverse=True)
+        result = []
+        for project in projects[:limit]:
+            manuscript = project["latest_manuscript"]
+            pending = project["pending_action"]
+            result.append(dict(
+                id=project["id"], brand_id=project["brand_id"], brand_name=project["brand_name"],
+                title=manuscript["title"] if manuscript else project["brief"].get("requirements", project["brand_name"]),
+                status=project["status"], current_stage=project["current_stage"],
+                pending_action=pending["type"] if pending else None,
+                created_at=project["created_at"], updated_at=project["updated_at"],
+            ))
+        return result
+
+    async def list_brands(self, brand_ids):
+        """列出操作人可使用的品牌。"""
+        brands = [dict(id=key, name=name) for key, name in self.data.brands.items()
+                  if brand_ids is None or key in brand_ids]
+        return sorted(brands, key=lambda b: (b["name"], b["id"]))
+
+    async def resource_brand_id(self, resource, resource_id):
+        """从模拟记录中查找资源所属项目的品牌。"""
+        if resource == "project_id":
+            project = self.data.projects.get(resource_id)
+        else:
+            records = {
+                "release_id": self.data.releases, "publication_id": self.data.publications,
+                "asset_id": self.data.assets, "job_id": self.data.jobs,
+            }
+            row = records[resource].get(resource_id)
+            project = self.data.projects.get(row["project_id"]) if row else None
+        return project["brand_id"] if project else None
+
     async def create(self, brief, brand_name, brand_id=None):
         """创建一条新的业务记录。"""
         if brand_id:
@@ -207,12 +258,13 @@ class MockProjects(MockService):
             if brief.get("pet_appearance"):
                 self.data.brand_configs[brand_id] = {"pet_appearances": {brief["species"]: brief["pet_appearance"]}}
         project_id, thread_id = new_id("proj"), new_id("thread")
+        now = iso_now()
         self.data.projects[project_id] = dict(
             id=project_id, brand_id=brand_id, brand_name=brand_name, thread_id=thread_id,
             brand_snapshot={"name": brand_name, **self.data.brand_configs.get(brand_id, {})},
             brief=brief, status="queued", current_stage="created", workflow_status="queued",
             pending_action=None, allowed_actions=[], latest_manuscript=None, latest_release=None,
-            created_at=iso_now(), last_error=None,
+            created_at=now, updated_at=now, last_error=None,
         )
         job_id = self.data.enqueue(project_id, "start")
         return dict(brand_id=brand_id, project_id=project_id, thread_id=thread_id, job_id=job_id, status="queued")
@@ -247,7 +299,8 @@ class MockProjects(MockService):
 
     async def mark_stage(self, project_id, stage):
         """更新记录当前进行到的步骤。"""
-        self.project(project_id).update(current_stage=stage, status="running", workflow_status="running")
+        self.project(project_id).update(current_stage=stage, status="running", workflow_status="running",
+                                        updated_at=iso_now())
 
     async def list_accounts(self, project_id, channel=None):
         """列出可用的平台账号。"""
@@ -269,7 +322,8 @@ class MockReviews(MockService):
                     allowed_actions=allowed_actions, status="pending", payload=payload or {}, created_at=iso_now())
         self.data.tasks[task_id] = task
         self.project(project_id).update(pending_action=task, allowed_actions=allowed_actions,
-                                        status="awaiting_decision", workflow_status="waiting", current_stage=task_type)
+                                        status="awaiting_decision", workflow_status="waiting", current_stage=task_type,
+                                        updated_at=iso_now())
         return task
 
     async def submit(self, project_id, task_id, action, payload, operator_id, validator):
@@ -306,7 +360,8 @@ class MockReviews(MockService):
                                             target_id=task["target_id"], type=task["type"], operator_id=operator_id,
                                             payload=payload, action=action, job_id=job_id, created_at=iso_now())
         task["status"] = "accepted"
-        project.update(pending_action=None, allowed_actions=[], status="queued", workflow_status="queued")
+        project.update(pending_action=None, allowed_actions=[], status="queued", workflow_status="queued",
+                       current_stage=f"resume_{task['type']}", updated_at=iso_now())
         return dict(decision_id=decision_id, job_id=job_id, duplicate=False, status="queued")
 
     async def history(self, project_id):
@@ -366,7 +421,7 @@ class MockManuscripts(MockService):
                      version_no=len(await self.list_versions(project_id)) + 1, parent_id=parent_id,
                      source_set_id=source_set_id, status="draft", check_result=None, created_at=iso_now())
         self.data.drafts[draft["id"]] = draft
-        self.project(project_id)["latest_manuscript"] = draft
+        self.project(project_id).update(latest_manuscript=draft, updated_at=iso_now())
         return draft
 
     async def list_versions(self, project_id):
@@ -570,7 +625,8 @@ class MockPublishing(MockService):
 
     async def prepare_release(self, project_id, source_version_id, xhs_result, wechat_result):
         """创建发布预览组合。"""
-        release = dict(id=new_id("release"), project_id=project_id, source_version_id=source_version_id,
+        release_id = stable_id("release", source_version_id, xhs_result["product_id"], wechat_result["product_id"])
+        release = dict(id=release_id, project_id=project_id, source_version_id=source_version_id,
                        xhs_product_id=xhs_result["product_id"], wechat_product_id=wechat_result["product_id"])
         self.data.releases[release["id"]] = release
         self.project(project_id)["latest_release"] = release
@@ -609,23 +665,73 @@ class MockPublishing(MockService):
             require(payload["previewed"] and sorted(payload["previewed_product_ids"]) == sorted(expected),
                     "complete_preview_required", "请先预览两份成品")
             channels = payload["channels"]
-            require(channels and len(channels) == len(set(channels)), "invalid_channels", "请选择渠道")
+            require(channels and set(channels) <= {"xhs", "wechat"} and len(channels) == len(set(channels)),
+                    "invalid_channels", "发布渠道必须包含 xhs 或 wechat 且不能重复", status_code=422)
             if action == "auto":
-                accounts = await self.data.services.projects.list_accounts(release["project_id"])
-                expected_accounts = {a["channel"]: a["id"] for a in accounts if a["channel"] in channels}
-                require(payload["confirm"] and expected_accounts == payload["account_ids"],
-                        "account_confirmation_required", "请确认测试账号")
+                require(payload["confirm"] is True, "explicit_confirmation_required", "自动发布必须明确确认当前成品、渠道和账号")
+                account_ids = payload["account_ids"]
+                require(set(account_ids) == set(channels), "account_confirmation_required", "每个自动发布渠道都必须明确选择目标账号")
+                projects = self.data.services.projects
+                brand_id = await projects.get_brand_id(release["project_id"])
+                accounts = await projects.list_accounts(release["project_id"])
+                for channel in channels:
+                    account = next((a for a in accounts if a["id"] == account_ids[channel]
+                                    and a["channel"] == channel and a["brand_id"] == brand_id), None)
+                    require(account is not None, "invalid_target_account", f"{channel} 目标账号不属于当前品牌")
+                    require(account["authorized"] and account["provider"] == self.data.publisher.provider,
+                            "platform_authorization_missing", f"{channel} 目标账号未授权，可选择手动导出", status_code=422)
         return validate
 
     async def create_plan(self, project_id, release_id, decision):
-        """创建发布计划和确认记录。"""
-        plan = dict(id=new_id("plan"), mode=decision["action"], channels=decision["channels"],
-                    account_ids=decision["account_ids"])
-        return plan, decision if plan["mode"] == "auto" else None
+        """保存发布计划，自动发布同时保留确认时的账号和成品快照。"""
+        plan_id = new_id("plan")
+        auto = decision["action"] == "auto"
+        plan = dict(id=plan_id, plan_id=plan_id, project_id=project_id, release_id=release_id,
+                    status="confirmed", mode=decision["action"], channels=list(decision["channels"]),
+                    account_ids=dict(decision["account_ids"]) if auto else {})
+        self.data.plans[plan_id] = plan
+        confirmation = None
+        if auto:
+            release = self.data.releases[release_id]
+            confirmation_id = new_id("confirmation")
+            plan["confirmation_id"] = confirmation_id
+            snapshot = dict(plan, channels=list(plan["channels"]), account_ids=dict(plan["account_ids"]),
+                            xhs_product_id=release["xhs_product_id"], wechat_product_id=release["wechat_product_id"])
+            confirmation = dict(id=confirmation_id, confirmation_id=confirmation_id, plan_id=plan_id,
+                                project_id=project_id, release_id=release_id, valid=True, plan_snapshot=snapshot)
+            self.data.confirmations[confirmation_id] = confirmation
+        return plan, confirmation
+
+    def _valid_plan(self, plan):
+        """检查当前计划及自动发布确认是否仍对应原成品和账号。"""
+        if plan["status"] != "confirmed":
+            return False
+        if plan["mode"] == "manual":
+            return True
+        confirmation = self.data.confirmations.get(plan["confirmation_id"])
+        if not confirmation or not confirmation["valid"] or confirmation["plan_id"] != plan["id"]:
+            return False
+        snapshot = confirmation["plan_snapshot"]
+        release = self.data.releases[plan["release_id"]]
+        return (snapshot["channels"] == plan["channels"] and snapshot["account_ids"] == plan["account_ids"]
+                and snapshot["xhs_product_id"] == release["xhs_product_id"]
+                and snapshot["wechat_product_id"] == release["wechat_product_id"])
+
+    def _update_project_status(self, project_id):
+        """只汇总当前计划选择的记录，旧回执不能覆盖重新预览状态。"""
+        project = self.project(project_id)
+        if project["current_stage"] != "publications_registered":
+            return
+        plan = self.data.plans[project["plan_id"]]
+        selected = [self.data.publications[key] for key in plan["publication_ids"].values()]
+        status = "publishing" if plan["mode"] == "auto" else "awaiting_export"
+        if all(row["status"] == "succeeded" for row in selected):
+            status = "published"
+        project.update(status=status, updated_at=iso_now())
 
     async def register(self, project_id, release_id, plan, confirmation):
         """
-        为每个渠道建立模拟发布记录。自动模式直接调用测试发布器。
+        为每个渠道登记记录，自动发布按渠道独立排队。
 
         Args:
             project_id: 本次创作任务的编号。
@@ -636,21 +742,37 @@ class MockPublishing(MockService):
         Returns:
             按渠道索引的发布记录编号。
         """
+        plan = self.data.plans[plan["id"]]
+        require(plan["project_id"] == project_id and plan["release_id"] == release_id and self._valid_plan(plan),
+                "invalid_publish_plan", "发布计划不存在或已失效")
+        if plan["mode"] == "auto":
+            require(confirmation and confirmation["id"] == plan["confirmation_id"],
+                    "stale_publish_confirmation", "自动发布确认已失效")
+        release = self.data.releases[release_id]
+        existing = {(row["channel"], row["target_account_id"]): row["id"]
+                    for row in self.records(self.data.publications, project_id)
+                    if row["release_id"] == release_id and row["status"] not in {"cancelled", "invalidated"}}
         ids = {}
-        preview = await self.preview(release_id)
         for channel in plan["channels"]:
+            account_id = plan["account_ids"].get(channel)
+            if (channel, account_id) in existing:
+                ids[channel] = existing[channel, account_id]
+                continue
             key = new_id("publication")
             ids[channel] = key
+            auto = plan["mode"] == "auto"
             record = dict(id=key, project_id=project_id, release_id=release_id, plan_id=plan["id"],
-                          source_version_id=preview["source_version_id"], channel=channel, mode=plan["mode"],
-                          status="pending_export", target_account_id=plan["account_ids"].get(channel),
-                          manual_url=None, platform_task_id=None, receipt=None, error=None, export_asset_id=None)
+                          source_version_id=release["source_version_id"], channel=channel, mode=plan["mode"],
+                          status="queued" if auto else "pending_export", target_account_id=account_id,
+                          manual_url=None, platform_task_id=None, receipt=None, error=None, export_asset_id=None,
+                          attempts=0, created_at=iso_now(), updated_at=iso_now())
             self.data.publications[key] = record
-            if confirmation:
-                record.update(await self.data.publisher.submit(channel, record, preview[channel]))
-                record.update(await self.data.publisher.receipt(channel, record))
-        self.project(project_id).update(status="published" if confirmation else "awaiting_export",
-                                        workflow_status="completed", current_stage="publications_registered")
+            if auto:
+                self.data.enqueue(project_id, "publication", key)
+        plan["publication_ids"] = ids
+        self.project(project_id).update(plan_id=plan["id"], workflow_status="completed",
+                                        current_stage="publications_registered")
+        self._update_project_status(project_id)
         return ids
 
     async def get_publication(self, publication_id):
@@ -678,7 +800,8 @@ class MockPublishing(MockService):
                          relative_path=path, sha256=checksum, mime_type="application/zip")
             self.data.assets[asset["id"]] = asset
             record.update(status="awaiting_backfill", export_asset_id=asset["id"],
-                          exported_by=operator_id, exported_at=iso_now())
+                          exported_by=operator_id, exported_at=iso_now(), updated_at=iso_now())
+            self._update_project_status(record["project_id"])
         return dict(publication_id=publication_id, asset=self.data.assets[record["export_asset_id"]],
                     duplicate=duplicate, status=record["status"])
 
@@ -687,39 +810,93 @@ class MockPublishing(MockService):
         record = await self.get_publication(publication_id)
         require(record["mode"] == "manual" and record["status"] in {"awaiting_backfill", "succeeded"},
                 "backfill_not_allowed", "请先导出")
+        url = url.strip()
         validate_link(record, url)
-        if record["status"] != "succeeded":
+        if record["manual_url"] != url:
             record.update(status="succeeded", manual_url=url, backfilled_by=operator_id,
-                          backfilled_at=iso_now(), receipt={"method": "manual_backfill", "verified_by": operator_id})
+                          backfilled_at=iso_now(), updated_at=iso_now(),
+                          receipt={"method": "manual_backfill", "verified_by": operator_id})
+            self._update_project_status(record["project_id"])
+        return record
+
+    async def execute(self, publication_id):
+        """独立执行一个渠道，失败和待核实状态只写入该渠道的记录。"""
+        record = await self.get_publication(publication_id)
+        require(record["mode"] == "auto", "not_auto_publication", "该记录不是自动发布任务")
+        if record["status"] != "queued":
+            return record
+        plan = self.data.plans[record["plan_id"]]
+        channel = record["channel"]
+        if not self._valid_plan(plan) or plan["account_ids"].get(channel) != record["target_account_id"]:
+            record.update(status="invalidated", error={"code": "validation_failed", "message": "计划或确认已失效"})
+        else:
+            record.update(status="processing", attempts=record["attempts"] + 1)
+            try:
+                preview = await self.preview(record["release_id"])
+                submitted = await self.data.publisher.submit(channel, record, preview[channel])
+                record.update(submitted)
+                if record["platform_task_id"]:
+                    return await self.refresh_receipt(publication_id)
+                record.update(status="result_unknown", error={"message": "平台结果待核实，禁止直接重复发送"})
+            except DomainError as exc:
+                record.update(status="failed", error={"code": exc.code, "message": exc.message})
+            except Exception as exc:
+                record.update(status="result_unknown", error={"code": "submit_result_unknown", "message": str(exc)})
+        record["updated_at"] = iso_now()
+        self._update_project_status(record["project_id"])
         return record
 
     async def refresh_receipt(self, publication_id):
-        """
-        读取模拟发布记录中已有的回执。
-
-        Args:
-            publication_id: 单个渠道的发布记录编号。
-
-        Returns:
-            当前发布记录。
-        """
-        return await self.get_publication(publication_id)
+        """只查询已提交或待核实的回执，避免重复发送。"""
+        record = await self.get_publication(publication_id)
+        if record["mode"] != "auto" or record["status"] not in {"processing", "result_unknown"}:
+            return record
+        try:
+            result = await self.data.publisher.receipt(record["channel"], record)
+            record.update(result, error=None)
+            if record["status"] == "result_unknown":
+                record["error"] = {"message": "平台结果待核实，禁止直接重复发送"}
+        except Exception as exc:
+            record.update(status="result_unknown", error={"code": "receipt_check_failed", "message": str(exc)})
+        record["updated_at"] = iso_now()
+        self._update_project_status(record["project_id"])
+        return record
 
     async def retry_publication(self, publication_id):
-        """
-        检查发布编号。模拟发布不提供失败重试队列，记录存在时返回业务错误。
-
-        Args:
-            publication_id: 单个渠道的发布记录编号。
-        """
-        await self.get_publication(publication_id)
-        require(False, "publication_retry_not_allowed", "当前模拟任务没有待重试的发布")
+        """仅为有效计划中明确失败且未被平台受理的渠道重新排队。"""
+        record = await self.get_publication(publication_id)
+        require(record["mode"] == "auto" and record["status"] == "failed", "publication_retry_not_allowed",
+                "只有明确失败且未获平台受理的渠道可以重试")
+        require(not record["platform_task_id"], "receipt_check_required", "平台已受理或结果未知，必须先核对回执")
+        require(self._valid_plan(self.data.plans[record["plan_id"]]), "invalid_publish_plan", "发布计划已失效")
+        record.update(status="queued", error=None, updated_at=iso_now())
+        job_id = self.data.enqueue(record["project_id"], "publication", publication_id)
+        self._update_project_status(record["project_id"])
+        return dict(publication_id=publication_id, job_id=job_id, status="queued")
 
     async def request_replan(self, project_id, release_id, reason, operator_id):
         """让旧发布计划失效并重新预览。"""
+        require(bool(reason.strip()), "replan_reason_required", "重新预览必须说明内容或账号变化原因", status_code=422)
         project = self.project(project_id)
         require(project["latest_release"] and project["latest_release"]["id"] == release_id
-                and project["workflow_status"] == "completed", "stale_release", "请先完成当前预览")
-        project.update(status="queued", workflow_status="queued")
+                and project["workflow_status"] == "completed" and project["current_stage"] == "publications_registered",
+                "stale_release", "请先完成当前预览")
+        plan = self.data.plans[project["plan_id"]]
+        plan["status"] = "invalidated"
+        if plan["mode"] == "auto":
+            self.data.confirmations[plan["confirmation_id"]].update(
+                valid=False, invalidated_at=iso_now(), invalidation_reason=reason)
+        invalidated = set()
+        for record in self.records(self.data.publications, project_id):
+            if (record["plan_id"] == plan["id"] and record["mode"] == "auto"
+                    and record["status"] in {"queued", "failed"} and not record["platform_task_id"]):
+                record.update(status="invalidated", updated_at=iso_now())
+                if not record["error"]:
+                    record["error"] = {"code": "replan_required", "message": reason}
+                invalidated.add(record["id"])
+        for job in self.data.jobs.values():
+            if job["status"] == "queued" and job["payload"].get("publication_id") in invalidated:
+                job["status"] = "cancelled"
+        project.update(status="queued", workflow_status="queued", current_stage="reopen_preview", updated_at=iso_now())
         return dict(job_id=self.data.enqueue(project_id, "restart_preview", release_id),
                     release_id=release_id, status="queued")

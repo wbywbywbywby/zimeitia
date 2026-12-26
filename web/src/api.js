@@ -1,16 +1,82 @@
-export async function api(path, body) {
-  const response = await fetch(path, body === undefined ? {} : {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body)
-  })
-  const data = await response.json().catch(() => null)
-  if (!response.ok || !data) {
-    const error = new Error(data?.error?.message || data?.detail?.[0]?.msg || '请求失败（HTTP ' + response.status + '）')
+export const storage = 'studio:' + (import.meta.env.VITE_API_ORIGIN || 'http://127.0.0.1:8000')
+const credentialsKey = storage + ':credentials'
+
+export function getCredentials() {
+  return JSON.parse(sessionStorage.getItem(credentialsKey) || '{}')
+}
+
+export function setCredentials(operatorId, apiKey) {
+  if (operatorId || apiKey) sessionStorage.setItem(credentialsKey, JSON.stringify({ operatorId, apiKey }))
+  else sessionStorage.removeItem(credentialsKey)
+}
+
+async function request(path, body, signal) {
+  const { operatorId, apiKey } = getCredentials()
+  const headers = {}
+  if (operatorId) headers['X-Operator-Id'] = operatorId
+  if (apiKey) headers['X-API-Key'] = apiKey
+  const options = { headers, signal, cache: 'no-store' }
+  if (body !== undefined) {
+    options.method = 'POST'
+    headers['Content-Type'] = 'application/json'
+    options.body = JSON.stringify(body)
+  }
+  const response = await fetch(path, options)
+  if (!response.ok) {
+    const data = await response.json().catch(() => null)
+    const detail = data?.detail?.[0]
+    let message = data?.error?.message || detail?.msg?.replace(/^Value error, /, '') || '请求失败（HTTP ' + response.status + '）'
+    if (response.status === 401) message = '凭据无效或未填写'
+    if (response.status === 403 && body?.action === 'supplement' && body.sources?.some(item => item.source.verified)) {
+      message = '核验资料需要 veterinary 或 admin 权限'
+    }
+    const error = new Error(message)
     error.status = response.status
+    const location = detail?.loc || []
+    const index = location.indexOf('references')
+    if (index >= 0) {
+      error.referenceIndex = location[index + 1]
+      error.field = location[index + 2]
+    } else if (body?.brief && data?.error?.details?.source_index !== undefined) {
+      error.referenceIndex = data.error.details.source_index
+      error.field = 'verified'
+    }
     throw error
   }
-  return data
+  return response
+}
+
+export async function api(path, body) {
+  const response = await request(path, body)
+  return response.json()
+}
+
+export async function fetchAsset(id, signal) {
+  const response = await request('/api/v1/assets/' + encodeURIComponent(id) + '/download', undefined, signal)
+  return { blob: await response.blob(), disposition: response.headers.get('Content-Disposition') }
+}
+
+function filename(disposition, fallback) {
+  const encoded = disposition?.match(/filename\*\s*=\s*UTF-8'[^']*'([^;]+)/i)
+  if (encoded) {
+    try {
+      return decodeURIComponent(encoded[1].trim())
+    } catch {
+      // 继续尝试普通 filename。
+    }
+  }
+  const plain = disposition?.match(/filename\s*=\s*(?:"([^"]+)"|([^;]+))/i)
+  return plain?.[1] || plain?.[2]?.trim() || fallback
+}
+
+export async function downloadZip(id, channel) {
+  const { blob, disposition } = await fetchAsset(id)
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename(disposition, channels[channel] + '-素材包.zip')
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
 export const projects = '/api/v1/projects'
@@ -72,5 +138,5 @@ export async function loadTask(project) {
   }
   const target = items.find(item => item.id === task.target_id)
   if (!target) throw new Error('待办已更新，请刷新项目')
-  return task.type === 'draft_review' ? { draft: target } : { batch: target }
+  return task.type === 'draft_review' ? { draft: target, versions: items } : { batch: target }
 }
