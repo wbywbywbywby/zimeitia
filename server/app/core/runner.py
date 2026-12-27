@@ -133,7 +133,6 @@ class WorkflowRunner:
             "pending_action": None,
             "publish_plan": {"status": "reopen_preview"},
             "publish_confirmation": None,
-            "publication_ids": {},
         }
         try:
             return await self.graph.ainvoke(state, config=config)

@@ -12,7 +12,6 @@ from psycopg.types.json import Jsonb
 
 from app.core.errors import DomainError, require
 from app.core.ids import iso_now, new_id
-from app.core.services.base import BaseService
 from app.core.services.manuscripts import ManuscriptService
 from app.core.services.reviews import ReviewService
 
@@ -67,7 +66,7 @@ def validate_draft(action, payload, manuscript):
                     "sources_required", "请填写当前稿件的主张编号和资料", status_code=422)
 
 
-class EvidenceService(BaseService):
+class EvidenceService:
     def __init__(self, db, manuscripts: ManuscriptService, reviews: ReviewService) -> None:
         """
         绑定稿件读取、资料存储和待办服务。
@@ -77,7 +76,7 @@ class EvidenceService(BaseService):
             manuscripts: 稿件服务，按版本编号读取原稿。
             reviews: 待办和人工决定服务。
         """
-        super().__init__(db)
+        self.db = db
         self.manuscripts = manuscripts
         self.reviews = reviews
 

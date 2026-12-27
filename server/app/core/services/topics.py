@@ -9,7 +9,6 @@ from typing import Any
 
 from app.core.errors import require
 from app.core.ids import new_id
-from app.core.services.base import BaseService
 from app.core.services.reviews import ReviewService
 from app.infrastructure.models import LLM
 
@@ -29,7 +28,7 @@ def require_topic(topic):
     return topic
 
 
-class TopicService(BaseService):
+class TopicService:
     def __init__(self, db, llm: LLM, reviews: ReviewService) -> None:
         """
         绑定选题生成、批次持久化和待办登记所需的服务。
@@ -39,7 +38,7 @@ class TopicService(BaseService):
             llm: 文本模型实现，支持离线模板或外部接口。
             reviews: 待办和人工决定服务。
         """
-        super().__init__(db)
+        self.db = db
         self.llm = llm
         self.reviews = reviews
 

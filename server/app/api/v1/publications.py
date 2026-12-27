@@ -26,7 +26,7 @@ async def preview(release_id: str, services: Services = Depends(get_services)):
 
     Args:
         release_id: 预览中两份渠道成品的组合编号。
-        services: 运行环境提供的业务服务集合。模拟模式使用内存实现。
+        services: 运行环境提供的业务服务集合。
 
     Returns:
         小红书图片和文案、公众号排版稿及各版本编号。
@@ -54,7 +54,7 @@ async def export(publication_id: str, operator: Operator = Depends(current_opera
     Args:
         publication_id: 单个渠道的发布记录编号。
         operator: 由身份依赖解析出的操作人及权限。
-        services: 运行环境提供的业务服务集合。模拟模式使用内存实现。
+        services: 运行环境提供的业务服务集合。
 
     Returns:
         ZIP 文件信息、下载地址及是否重复导出。
@@ -73,7 +73,7 @@ async def backfill(publication_id: str, data: BackfillInput, operator: Operator 
         publication_id: 单个渠道的发布记录编号。
         data: 经过接口模型校验的请求体。
         operator: 由身份依赖解析出的操作人及权限。
-        services: 运行环境提供的业务服务集合。模拟模式使用内存实现。
+        services: 运行环境提供的业务服务集合。
 
     Returns:
         更新后的渠道发布记录。

@@ -31,7 +31,7 @@ function save(clear = false) {
         <h2 id="credentials-title">访问凭据</h2>
         <button class="ghost" type="button" aria-label="关闭" @click="dialog.close()"><X /></button>
       </div>
-      <p class="muted">仅在当前标签页保存。无鉴权的本地模拟服务可留空。</p>
+      <p class="muted">仅在当前标签页保存。本地服务未启用鉴权时可留空。</p>
       <label>操作人编号（X-Operator-Id）
         <input id="operator-id" v-model="operatorId" autocomplete="off">
       </label>

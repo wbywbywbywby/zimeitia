@@ -16,7 +16,7 @@ async def propose_topics(state: AgentState, services: Services):
 
     Args:
         state: 项目要求、候选批次和当前待办等工作流数据。
-        services: 运行环境提供的业务服务集合。模拟模式使用内存实现。
+        services: 运行环境提供的业务服务集合。
 
     Returns:
         候选批次 topic_batch、待办 pending_action 和清空的 selected_topic_id。
@@ -32,7 +32,7 @@ async def choose_topic(state: AgentState, services: Services):
 
     Args:
         state: 项目要求、候选批次和当前待办等工作流数据。
-        services: 运行环境提供的业务服务集合。模拟模式使用内存实现。
+        services: 运行环境提供的业务服务集合。
 
     Returns:
         选定的题目编号或 None，同时清空当前待办。

@@ -11,6 +11,9 @@ from app.core.ids import utcnow
 from app.infrastructure.database import Database
 
 
+WORKFLOW_THREAD_LOCK_NAMESPACE = 0x5A4D5746
+
+
 class JobQueue:
     def __init__(self, db: Database, lease_seconds: int = 300) -> None:
         """
@@ -42,8 +45,13 @@ class JobQueue:
             cursor = await conn.execute(
                 f"SELECT * FROM jobs WHERE ((status = 'queued' AND run_at <= now()) "
                 f"OR (status = 'running' AND locked_at < now() - make_interval(secs => %s))) {type_filter} "
+                "AND (job_type <> 'workflow' OR NOT EXISTS ("
+                "SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND granted "
+                "AND database = (SELECT oid FROM pg_database WHERE datname = current_database()) "
+                "AND classid = %s::oid AND objid = ((hashtext(jobs.thread_id)::bigint) & 4294967295)::oid "
+                "AND objsubid = 2)) "
                 f"ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 1",
-                params,
+                (*params, WORKFLOW_THREAD_LOCK_NAMESPACE),
             )
             job = await cursor.fetchone()
             if not job:

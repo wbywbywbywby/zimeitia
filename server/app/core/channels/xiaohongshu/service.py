@@ -12,14 +12,13 @@ from psycopg.types.json import Jsonb
 from app.core.channels.xiaohongshu.production import prepare_cards
 from app.core.errors import require
 from app.core.ids import new_id
-from app.core.services.base import BaseService
 from app.core.services.manuscripts import ManuscriptService
 from app.infrastructure.models import LLM
 from app.infrastructure.rendering import CardRenderer
 from app.infrastructure.storage import FileStorage
 
 
-class XiaohongshuService(BaseService):
+class XiaohongshuService:
     def __init__(self, db, llm: LLM, renderer: CardRenderer, storage: FileStorage, manuscripts: ManuscriptService) -> None:
         """
         绑定文本模型、渲染器、持久化和稿件读取服务。
@@ -31,7 +30,7 @@ class XiaohongshuService(BaseService):
             storage: 本地文件存储，负责解析相对路径及读取文件。
             manuscripts: 稿件服务，按版本编号读取原稿。
         """
-        super().__init__(db)
+        self.db = db
         self.llm = llm
         self.renderer = renderer
         self.storage = storage

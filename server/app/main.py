@@ -1,8 +1,7 @@
 """
 FastAPI 应用入口。
 
-正式入口使用 PostgreSQL，模拟入口由 scripts/run_mock.py 设置 mock_mode。
-两种模式共用业务路由和错误响应。
+启动时连接 PostgreSQL，关闭时释放运行资源。
 """
 
 from contextlib import asynccontextmanager
@@ -21,8 +20,7 @@ async def lifespan(app: FastAPI):
     """
     管理应用生命周期。
 
-    启动时创建运行环境，模拟模式还会生成示例项目并等待首批选题就绪。
-    关闭时调用运行环境的 close()，释放该模式拥有的资源。
+    启动时创建运行环境，关闭时调用 close() 释放资源。
 
     Args:
         app: 当前 FastAPI 应用实例。
@@ -30,17 +28,7 @@ async def lifespan(app: FastAPI):
     Returns:
         异步上下文管理器在 yield 处交出控制权，让 FastAPI 开始接收请求。
     """
-    if getattr(app.state, "mock_mode", False):
-        from app.mock import DEMO_BRIEF, MockRuntime
-        runtime = MockRuntime()
-        app.state.demo = await runtime.services.projects.create(DEMO_BRIEF, "宠物研究所")
-        runtime.demo_project_id = app.state.demo["project_id"]
-        await runtime.queue.join()
-        if (await runtime.services.projects.get(app.state.demo["project_id"]))["status"] == "failed":
-            await runtime.close()
-            raise RuntimeError("模拟项目初始化失败，请查看上方日志")
-    else:
-        runtime = await create_runtime()
+    runtime = await create_runtime()
     # 把本进程的资源交给请求依赖读取。退出时由 finally 统一清理。
     app.state.runtime = runtime
     try:
@@ -51,7 +39,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="宠物自媒体运营系统服务端",
-    version="0.1.0",
+    version="0.2.0",
     description="FastAPI + LangGraph + PostgreSQL。个人密钥模式使用 X-Operator-Id 与 X-API-Key，操作角色由服务端指定。自动发布默认使用不联网的测试适配器。",
     responses={
         401: {"model": ErrorResponse, "description": "操作人凭据无效"},
@@ -82,23 +70,19 @@ async def domain_error_handler(request: Request, exc: DomainError):
     return JSONResponse(status_code=exc.status_code, content={"error": {"code": exc.code, "message": exc.message, "details": exc.details}})
 
 
-@app.get("/health", tags=["系统"], summary="检查 API 及当前数据模式")
+@app.get("/health", tags=["系统"], summary="检查 API 及数据库连接")
 async def health(request: Request):
     """
-    检查应用当前使用的数据模式。
+    检查数据库连接。
 
     Args:
         request: 当前 FastAPI 请求。
 
     Returns:
-        模拟模式返回内存模式标识，正式模式执行一次数据库查询后返回连接状态。
+        查询 PostgreSQL 后返回连接状态及模型和发布配置。
     """
-    if getattr(request.app.state, "mock_mode", False):
-        runtime = request.app.state.runtime
-        return {"status": "ok", "database": "mock", "llm": getattr(runtime.llm, "model", "local"),
-                "image_model": runtime.renderer.image_model, "publisher": "test"}
     runtime = request.app.state.runtime
     await runtime.db.fetch_one("SELECT 1 AS ok")
-    return {"status": "ok", "database": "postgresql", "llm": getattr(runtime.llm, "model", "local"),
+    return {"status": "ok", "api_version": app.version, "database": "postgresql", "llm": getattr(runtime.llm, "model", "local"),
             "image_model": runtime.services.xhs.renderer.image_model,
             "publisher": runtime.settings.publisher_provider}

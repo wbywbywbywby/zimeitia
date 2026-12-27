@@ -1,4 +1,4 @@
-"""离线验证 DeepSeek 文字请求及模拟工作流，不连接真实平台。"""
+"""验证 DeepSeek 文字请求及改稿流程，不连接真实平台。"""
 
 import json
 
@@ -10,7 +10,7 @@ from app.core.channels.xiaohongshu.planning import local_plan
 from app.core.errors import DomainError
 from app.core.prompts.xiaohongshu import PLAN_XHS
 from app.infrastructure.models import LocalLLM, build_llm
-from app.mock import DEMO_BRIEF, MockRuntime
+from conftest import TEST_BRIEF, drain_worker
 
 
 def test_blank_key_uses_local_model():
@@ -19,10 +19,7 @@ def test_blank_key_uses_local_model():
 
 
 @pytest.mark.asyncio
-async def test_mock_text_flow_with_deepseek(monkeypatch):
-    settings = Settings(LLM_PROVIDER="auto", LLM_BASE_URL="https://api.deepseek.com",
-                        LLM_MODEL="deepseek-flash", LLM_API_KEY="test-only", DASHSCOPE_API_KEY="")
-    monkeypatch.setattr("app.mock.get_settings", lambda: settings)
+async def test_text_flow_with_deepseek(runtime, monkeypatch):
     requests = []
     tasks = []
 
@@ -49,27 +46,27 @@ async def test_mock_text_flow_with_deepseek(monkeypatch):
                                  {"id": "claim-2", "text": "建议咨询专业人士。", "risk": "medical"}]}
         return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(result)}}]})
 
-    runtime = MockRuntime()
-    await runtime.llm.client.aclose()
-    runtime.llm.client = httpx.AsyncClient(transport=httpx.MockTransport(respond))
+    model = make_deepseek_model()
+    await model.client.aclose()
+    model.client = httpx.AsyncClient(transport=httpx.MockTransport(respond))
+    monkeypatch.setattr(runtime.services.topics, "llm", model)
+    monkeypatch.setattr(runtime.services.manuscripts, "llm", model)
     try:
-        demo = await runtime.services.projects.create(DEMO_BRIEF, "示例品牌")
-        runtime.demo_project_id = demo["project_id"]
-        await runtime.queue.join()
-        assert requests == []
-        project = await runtime.services.projects.create(DEMO_BRIEF, "测试品牌")
-        await runtime.queue.join()
+        project = await runtime.services.projects.create(TEST_BRIEF, "测试品牌")
+        await drain_worker(runtime)
         project_id = project["project_id"]
         state = await runtime.services.projects.get(project_id)
         assert state["status"] == "awaiting_decision", state.get("last_error")
         batch = (await runtime.services.topics.list_batches(project_id))[0]
-        topic = batch["topics"][0]
-        assert topic["title"] == "候选题0"
+        topics = {item["title"]: item for item in batch["topics"]}
+        assert set(topics) == {"候选题0", "候选题1", "候选题2"}
+        topic = topics["候选题0"]
         payload = {"action": "select", "batch_id": batch["id"], "topic_id": topic["id"]}
         await runtime.services.reviews.submit(project_id, state["pending_action"]["id"], "select", payload,
                                                "operator", runtime.services.topics.validator("select", payload))
-        await runtime.queue.join()
-        draft = state["latest_manuscript"]
+        await drain_worker(runtime)
+        state = await runtime.services.projects.get(project_id)
+        draft = await runtime.services.manuscripts.get(state["latest_manuscript"]["id"])
         assert draft["title"] == "猫咪出行"
         assert draft["body"].endswith("保持平稳。")
         assert draft["check_result"]["passed"]
@@ -78,19 +75,21 @@ async def test_mock_text_flow_with_deepseek(monkeypatch):
                    "feedback": "精简正文"}
         await runtime.services.reviews.submit(project_id, state["pending_action"]["id"], "revise", payload,
                                                "operator", runtime.services.evidence.validator("revise", payload))
-        await runtime.queue.join()
-        assert state["latest_manuscript"]["version_no"] == 2
-        assert state["latest_manuscript"]["body"] == draft["body"]
-        assert state["latest_manuscript"]["check_result"]["passed"]
+        await drain_worker(runtime)
+        state = await runtime.services.projects.get(project_id)
+        revised = await runtime.services.manuscripts.get(state["latest_manuscript"]["id"])
+        assert revised["version_no"] == 2
+        assert revised["body"] == draft["body"]
+        assert revised["check_result"]["passed"]
         assert len(requests) == 3 and requests[-1]["feedback"] == "精简正文"
         assert requests[-1]["parent"]["body"] == draft["body"]
         assert "check_result" not in requests[-1]["parent"]
-        plan = await runtime.llm.plan_xhs(DEMO_BRIEF, draft)
+        plan = await model.plan_xhs(TEST_BRIEF, draft)
         assert plan["planning_source"] == "deepseek"
         assert len(requests) == 4
         assert tasks[-1] == PLAN_XHS
     finally:
-        await runtime.close()
+        await model.close()
 
 
 def make_deepseek_model():
@@ -156,7 +155,7 @@ async def test_invalid_model_response_is_safe(status, body, code):
     model.client = httpx.AsyncClient(transport=httpx.MockTransport(lambda _: httpx.Response(status, json=body)))
     try:
         with pytest.raises(DomainError) as exc:
-            await model.generate_topics(DEMO_BRIEF, [], 1)
+            await model.generate_topics(TEST_BRIEF, [], 1)
         assert exc.value.code == code
         assert "test-only" not in str(exc.value)
     finally:

@@ -3,7 +3,7 @@ LangGraph 工作流定义模块。
 
 这里集中注册 17 个节点，定义节点之间的顺序、条件分支和并行汇合。
 节点实现位于 nodes/，业务读写由 services/ 和 channels/ 处理。
-正式模式和模拟模式调用同一张图，启动时分别注入 PostgreSQL 或内存检查点。
+启动时注入 PostgreSQL 检查点。
 """
 
 from functools import wraps
@@ -50,7 +50,7 @@ def build_graph(services: Services, checkpointer: BaseCheckpointSaver):
         5. 重新预览的任务从入口直接跳到 prepare_preview，复用已完成的成品。
 
     Args:
-        services: 运行环境提供的业务服务集合。模拟模式使用内存实现。
+        services: 运行环境提供的业务服务集合。
         checkpointer: 按线程保存状态和执行位置的检查点实现。
 
     Returns:

@@ -12,7 +12,8 @@ $processes = @()
 
 function Test-PostgresEndpoint($origin) {
     try {
-        return (Invoke-RestMethod "$origin/health" -TimeoutSec 2).database -eq 'postgresql'
+        $health = Invoke-RestMethod "$origin/health" -TimeoutSec 2
+        return $health.database -eq 'postgresql' -and $health.api_version -eq '0.2.0'
     } catch {
         return $false
     }
@@ -59,6 +60,10 @@ try {
         exit 0
     }
 
+    try { $running = Invoke-RestMethod "$api/health" -TimeoutSec 2 } catch { $running = $null }
+    if ($running.database -eq 'postgresql' -and $running.api_version -ne '0.2.0') {
+        throw 'An older API is running. Press Ctrl+C in the original studio window, then run start.bat again.'
+    }
     Assert-PortAvailable $apiPort
     Assert-PortAvailable $webPort
     $env:PYTHONDONTWRITEBYTECODE = '1'

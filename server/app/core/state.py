@@ -12,7 +12,7 @@ GenerationStatus = Literal["all_ready", "partial_ready", "none_ready"]
 
 
 class AgentState(TypedDict, total=False):
-    """所有工作流节点共用的 17 个字段，像一张在步骤之间传递的工作表。"""
+    """所有工作流节点共用的 16 个字段，像一张在步骤之间传递的工作表。"""
 
     # 创作要求和选题。换一批时清空已选题目，等待新批次。
     project_id: str
@@ -32,11 +32,10 @@ class AgentState(TypedDict, total=False):
     xhs_result: dict[str, Any] | None
     wechat_result: dict[str, Any] | None
     generation_status: GenerationStatus | None
-    # 预览组合、发布计划和确认记录。publication_ids 按渠道保存发布编号。
+    # 预览组合、发布计划和确认记录。
     release_id: str | None
     publish_plan: dict[str, Any] | None
     publish_confirmation: dict[str, Any] | None
-    publication_ids: dict[str, str]
 
 
 def initial_state(project_id: str, brief: dict[str, Any]) -> AgentState:
@@ -48,7 +47,7 @@ def initial_state(project_id: str, brief: dict[str, Any]) -> AgentState:
         brief: 创作要求，包含物种、受众、写作要求等信息。
 
     Returns:
-        包含 17 个字段的状态字典，尚未生成的内容为空。
+        包含 16 个字段的状态字典，尚未生成的内容为空。
     """
     return AgentState(
         project_id=project_id,
@@ -67,5 +66,4 @@ def initial_state(project_id: str, brief: dict[str, Any]) -> AgentState:
         release_id=None,
         publish_plan=None,
         publish_confirmation=None,
-        publication_ids={},
     )

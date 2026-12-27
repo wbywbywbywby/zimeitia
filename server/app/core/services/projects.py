@@ -10,10 +10,9 @@ from psycopg.types.json import Jsonb
 
 from app.core.errors import DomainError
 from app.core.ids import new_id
-from app.core.services.base import BaseService
 
 
-class ProjectService(BaseService):
+class ProjectService:
     def __init__(self, db, publisher_provider: str = "test"):
         """
         保存数据库连接和发布模式。
@@ -22,7 +21,7 @@ class ProjectService(BaseService):
             db: 业务数据库访问对象。
             publisher_provider: 发布器类型，决定新品牌是否初始化测试账号。
         """
-        super().__init__(db)
+        self.db = db
         self.publisher_provider = publisher_provider
 
     async def list_projects(self, brand_ids: list[str] | None, status: str | None, limit: int) -> list[dict[str, Any]]:
@@ -110,12 +109,12 @@ class ProjectService(BaseService):
                 (project_id, brand_id, Jsonb(brief), Jsonb(brand_config)),
             )
             await conn.execute(
-                "INSERT INTO workflow_runs(project_id, thread_id, status, current_node) VALUES (%s, %s, 'queued', 'START')",
+                "INSERT INTO workflow_runs(project_id, thread_id, status) VALUES (%s, %s, 'queued')",
                 (project_id, thread_id),
             )
             await conn.execute(
                 "INSERT INTO jobs(id, project_id, thread_id, job_type, payload, dedupe_key) VALUES (%s, %s, %s, 'workflow', %s, %s)",
-                (job_id, project_id, thread_id, Jsonb({"action": "start", "brief": brief}), f"workflow:{project_id}"),
+                (job_id, project_id, thread_id, Jsonb({"action": "start"}), f"workflow:{project_id}"),
             )
             for channel, name in (("xhs", "小红书测试账号"), ("wechat", "微信公众号测试账号")) if new_brand and self.publisher_provider == "test" else ():
                 await conn.execute(
@@ -131,8 +130,8 @@ class ProjectService(BaseService):
             (status, stage, project_id),
         )
         await self.db.execute(
-            "UPDATE workflow_runs SET status = %s, current_node = %s, updated_at = now() WHERE project_id = %s",
-            (status, stage, project_id),
+            "UPDATE workflow_runs SET status = %s, updated_at = now() WHERE project_id = %s",
+            (status, project_id),
         )
 
     async def get(self, project_id: str) -> dict[str, Any]:

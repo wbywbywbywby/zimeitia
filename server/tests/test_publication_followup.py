@@ -1,12 +1,7 @@
-"""模拟和 PostgreSQL 共用发布后续操作的 HTTP 验收，只使用进程内测试发布器。"""
-
-import httpx
+"""发布后续操作的 HTTP 验收，只使用进程内测试发布器。"""
 
 import conftest
-from app import mock
-from app.config import Settings
-from app.main import app
-from app.infrastructure.publishers.base import TestPublisher
+from app.infrastructure.publishers.base import TestPublisher as PublisherStub
 
 
 async def publish(client, runtime, mode):
@@ -46,7 +41,7 @@ async def check_manual(client, runtime):
 
 async def check_auto(client, runtime, monkeypatch):
     publisher = runtime.publisher
-    assert isinstance(publisher, TestPublisher)
+    assert isinstance(publisher, PublisherStub)
     publisher.fail_channels.add("xhs")
     original_receipt = publisher.receipt
 
@@ -98,28 +93,10 @@ async def check_auto(client, runtime, monkeypatch):
     assert reopened["pending_action"]["id"] != state["pending_action"]["id"]
     assert (await client.get(xhs_path)).json() == succeeded
     assert (await client.get(wechat_path)).json() == failed
-    if isinstance(runtime, mock.MockRuntime):
-        confirmations = list(runtime.confirmations.values())
-    else:
-        confirmations = await runtime.db.fetch_all(
-            "SELECT valid FROM publish_confirmations WHERE project_id = %s", (state["id"],)
-        )
+    confirmations = await runtime.db.fetch_all(
+        "SELECT valid FROM publish_confirmations WHERE project_id = %s", (state["id"],)
+    )
     assert len(confirmations) == 1 and confirmations[0]["valid"] is False
-
-
-async def test_mock_publication_followup(monkeypatch):
-    settings = Settings(_env_file=None, LLM_PROVIDER="local", IMAGE_PROVIDER="local", OPERATOR_KEYS={}, API_KEY=None)
-    monkeypatch.setattr(mock, "get_settings", lambda: settings)
-    runtime = mock.MockRuntime()
-    monkeypatch.setattr(app.state, "runtime", runtime, raising=False)
-    monkeypatch.setattr(conftest, "drain_worker", lambda runtime: runtime.queue.join())
-    try:
-        transport = httpx.ASGITransport(app=app, client=("127.0.0.1", 1))
-        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-            await check_manual(client, runtime)
-            await check_auto(client, runtime, monkeypatch)
-    finally:
-        await runtime.close()
 
 
 async def test_postgres_publication_followup(client, runtime, monkeypatch):

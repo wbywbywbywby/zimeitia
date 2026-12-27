@@ -16,7 +16,7 @@ def test_state_and_graph_follow_architecture_contract():
         "project_id", "brief", "topic_batch", "selected_topic_id", "source_set_id",
         "draft_version_id", "check_result", "pending_action", "review_decision",
         "approved_version_id", "xhs_result", "wechat_result", "generation_status",
-        "release_id", "publish_plan", "publish_confirmation", "publication_ids",
+        "release_id", "publish_plan", "publish_confirmation",
     }
     assert set(NODE_FUNCTIONS) == {
         "propose_topics", "choose_topic", "prepare_sources", "write_draft", "verify_draft",

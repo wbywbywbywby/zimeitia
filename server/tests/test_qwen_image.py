@@ -1,4 +1,4 @@
-"""离线测试千问配图和模拟服务的失败页重试。"""
+"""使用测试图片验证千问配图和失败页重试。"""
 
 import io
 import json
@@ -8,15 +8,16 @@ import pytest
 from PIL import Image
 
 from app.config import Settings
-from app.mock import DEMO_BRIEF, MockRuntime
+from app.infrastructure.models.image import QwenImage
+from conftest import TEST_BRIEF
 
 
 @pytest.mark.asyncio
-async def test_qwen_image_retry(monkeypatch):
+async def test_qwen_image_retry(runtime, monkeypatch):
     settings = Settings(_env_file=None, DASHSCOPE_API_KEY="test-only")
-    monkeypatch.setattr("app.mock.get_settings", lambda: settings)
-    runtime = MockRuntime()
-    generator = runtime.renderer.generator
+    generator = QwenImage(settings)
+    service = runtime.services.xhs
+    monkeypatch.setattr(service.renderer, "generator", generator)
     prompts = []
     picture = io.BytesIO()
     Image.new("RGB", (1152, 1536), "purple").save(picture, "PNG")
@@ -39,18 +40,25 @@ async def test_qwen_image_retry(monkeypatch):
     await generator.client.aclose()
     generator.client = httpx.AsyncClient(transport=httpx.MockTransport(respond), timeout=600.0)
     try:
-        runtime.brands["brand"] = "测试品牌"
-        runtime.drafts["draft"] = {
-            "title": "宠物出门", "body": "# 宠物出门\n\n## 准备\n\n准备航空箱。\n\n## 途中\n\n保持平稳。",
-            "claims": [],
-        }
-        args = ("project", "brand", DEMO_BRIEF, "draft", {"draft_version_id": "draft", "passed": True})
-        result = await runtime.services.xhs.build(*args)
+        project = await runtime.services.projects.create(TEST_BRIEF, "测试品牌")
+        project_id = project["project_id"]
+        source_set = await runtime.services.evidence.create_initial(project_id, TEST_BRIEF)
+
+        async def write_draft(*args):
+            return {
+                "title": "宠物出门", "body": "# 宠物出门\n\n## 准备\n\n准备航空箱。\n\n## 途中\n\n保持平稳。",
+                "claims": [],
+            }
+
+        monkeypatch.setattr(service.llm, "write_draft", write_draft)
+        draft = await service.manuscripts.write(project_id, TEST_BRIEF, {"title": "宠物出门"}, source_set)
+        args = (project_id, project["brand_id"], TEST_BRIEF, draft["id"], {"draft_version_id": draft["id"], "passed": True})
+        result = await service.build(*args)
         assert result["status"] == "failed"
         assert result["failed_pages"] == [2]
         assert len(prompts) == 5
         assert "航空箱" in prompts[1] and "准备航空箱。" not in prompts[1]
-        retried = await runtime.services.xhs.build(*args, previous=result)
+        retried = await service.build(*args, previous=result)
         assert retried["status"] == "ready"
         assert len(prompts) == 6 and prompts[-1] == prompts[1]
         for asset in retried["images"]:
@@ -58,19 +66,17 @@ async def test_qwen_image_retry(monkeypatch):
             assert asset["metadata"]["ai_generated"]
             assert asset["metadata"]["image_prompt"] == prompts[asset["page_no"] - 1]
             assert "test-only" not in json.dumps(asset["metadata"])
-            raw = runtime.storage.read_bytes(asset["relative_path"])
+            raw = service.storage.read_bytes(asset["relative_path"])
             with Image.open(io.BytesIO(raw)) as card:
                 assert card.size == (1080, 1440)
                 assert card.getpixel((850, 1100)) == (128, 0, 128)
         assert retried["images"][0]["sha256"] == result["images"][0]["sha256"]
     finally:
-        await runtime.close()
+        await generator.client.aclose()
 
 
 @pytest.mark.asyncio
 async def test_wan_native_request_and_timeout():
-    from app.infrastructure.models.image import QwenImage
-
     settings = Settings(_env_file=None, IMAGE_PROVIDER="dashscope", IMAGE_MODEL="wan2.7-image",
                         IMAGE_TIMEOUT_SECONDS=45, DASHSCOPE_API_KEY="test-only")
     generator = QwenImage(settings)

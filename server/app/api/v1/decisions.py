@@ -26,7 +26,7 @@ async def topic_decision(project_id: str, task_id: str, data: TopicDecision, ope
         task_id: 待办编号，用来定位这一次人工操作。
         data: 当前待办的操作类型及对应的批次、版本或发布参数。
         operator: 由身份依赖解析出的操作人及权限。
-        services: 运行环境提供的业务服务集合。模拟模式使用内存实现。
+        services: 运行环境提供的业务服务集合。
 
     Returns:
         决定编号、恢复任务编号及是否重复提交。
@@ -45,7 +45,7 @@ async def draft_decision(project_id: str, task_id: str, data: DraftDecision, ope
         task_id: 待办编号，用来定位这一次人工操作。
         data: 当前待办的操作类型及对应的批次、版本或发布参数。
         operator: 由身份依赖解析出的操作人及权限。
-        services: 运行环境提供的业务服务集合。模拟模式使用内存实现。
+        services: 运行环境提供的业务服务集合。
 
     Returns:
         已接收的决定及恢复任务信息。
@@ -65,7 +65,7 @@ async def retry_decision(project_id: str, task_id: str, data: RetryDecision, ope
         task_id: 待办编号，用来定位这一次人工操作。
         data: 当前待办的操作类型及对应的批次、版本或发布参数。
         operator: 由身份依赖解析出的操作人及权限。
-        services: 运行环境提供的业务服务集合。模拟模式使用内存实现。
+        services: 运行环境提供的业务服务集合。
 
     Returns:
         已接收的决定及恢复任务信息。
@@ -88,7 +88,7 @@ async def release_decision(project_id: str, task_id: str, data: ReleaseDecision,
         task_id: 待办编号，用来定位这一次人工操作。
         data: 当前待办的操作类型及对应的批次、版本或发布参数。
         operator: 由身份依赖解析出的操作人及权限。
-        services: 运行环境提供的业务服务集合。模拟模式使用内存实现。
+        services: 运行环境提供的业务服务集合。
 
     Returns:
         已接收的决定及恢复任务信息。

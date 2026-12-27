@@ -265,9 +265,7 @@ onUnmounted(() => {
       </div>
       <Credentials :busy="busy" @change="connect" />
       <div class="connection">
-        <div class="row"><i :class="{ online: health }"></i>{{ health?.database === 'mock' ? '本地模拟服务' : health ? '服务已连接' : '服务未连接' }}</div>
-        <small v-if="health?.database === 'mock'">{{ health.llm === 'local' ? '离线写稿' : health.llm }} · {{ health.image_model === 'local' || !health.image_model ? '模板配图' : health.image_model }}</small>
-        <small v-if="health?.database === 'mock'">重启模拟服务会清空项目</small>
+        <div class="row"><i :class="{ online: health }"></i>{{ health ? '服务已连接' : '服务未连接' }}</div>
         <button v-if="!health" class="ghost" @click="connect">重新连接</button>
       </div>
     </aside>
@@ -289,7 +287,7 @@ onUnmounted(() => {
           <p v-if="listError">请检查侧边栏的访问凭据，或刷新项目列表。</p>
           <LoaderCircle v-else class="spin" />
         </section>
-        <Brief v-else-if="!active && brands" ref="briefForm" :brands="brands" :busy="busy" :mock="health?.database === 'mock'" @create="create" @error="error = $event" />
+        <Brief v-else-if="!active && brands" ref="briefForm" :brands="brands" :busy="busy" @create="create" @error="error = $event" />
         <div v-else-if="!active" class="panel waiting"><button @click="refreshBrands">重新加载品牌</button></div>
         <div v-else-if="loading" class="panel waiting"><LoaderCircle class="spin" />读取项目中</div>
         <div v-else-if="!project" class="panel waiting"><button @click="refresh">重新加载</button></div>
@@ -333,9 +331,9 @@ onUnmounted(() => {
           </button>
         </section>
         <Preview v-else-if="content.preview" :key="task.id" :preview="content.preview" :project-id="active" :busy="busy"
-                 :mock="health?.database === 'mock'" @decision="decide('releases', $event)" @error="error = $event" />
+                 @decision="decide('releases', $event)" @error="error = $event" />
         <Publications v-else-if="content.publications" :items="content.publications" :busy="busy"
-                      :mock="health?.database === 'mock'" @action="publicationAction"
+                      @action="publicationAction"
                       @download="pub => run(() => downloadZip(pub.export_asset_id, pub.channel))"
                       @replan="replan" />
         <section v-else class="panel waiting" role="status">

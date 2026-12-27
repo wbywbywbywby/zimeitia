@@ -13,7 +13,6 @@ from psycopg.types.json import Jsonb
 
 from app.core.errors import require
 from app.core.ids import new_id
-from app.core.services.base import BaseService
 from app.core.services.manuscripts import ManuscriptService
 from app.infrastructure.models.llm import compact_summary
 from app.infrastructure.storage import FileStorage
@@ -89,7 +88,7 @@ def render_article(title: str, summary: str, publication_body: str) -> tuple[str
     return article_html, document
 
 
-class WechatService(BaseService):
+class WechatService:
     def __init__(self, db, storage: FileStorage, manuscripts: ManuscriptService) -> None:
         """
         绑定公众号成品的数据库、存储和稿件服务。
@@ -99,7 +98,7 @@ class WechatService(BaseService):
             storage: 本地文件存储，负责解析相对路径及读取文件。
             manuscripts: 稿件服务，按版本编号读取原稿。
         """
-        super().__init__(db)
+        self.db = db
         self.storage = storage
         self.manuscripts = manuscripts
 

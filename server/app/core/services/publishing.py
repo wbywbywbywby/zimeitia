@@ -17,7 +17,6 @@ from app.core.channels.wechat import WechatService
 from app.core.channels.xiaohongshu import XiaohongshuService
 from app.core.errors import DomainError, require
 from app.core.ids import new_id, stable_id
-from app.core.services.base import BaseService
 from app.core.services.reviews import ReviewService
 from app.infrastructure.publishers import Publisher
 from app.infrastructure.storage import FileStorage
@@ -110,7 +109,7 @@ def validate_link(publication, url: str) -> None:
     require(any(host == domain or host.endswith("." + domain) for domain in allowed), "publication_channel_mismatch", "链接域名与发布渠道不匹配", status_code=422)
 
 
-class PublishingService(BaseService):
+class PublishingService:
     def __init__(self, db, reviews: ReviewService, xhs: XiaohongshuService, wechat: WechatService, storage: FileStorage, publisher: Publisher) -> None:
         """
         组装预览、导出和平台发布所需的服务。
@@ -123,7 +122,7 @@ class PublishingService(BaseService):
             storage: 本地文件存储，负责解析相对路径及读取文件。
             publisher: 平台发布器，提供提交及回执查询。
         """
-        super().__init__(db)
+        self.db = db
         self.reviews = reviews
         self.xhs = xhs
         self.wechat = wechat
@@ -225,7 +224,7 @@ class PublishingService(BaseService):
                 confirmation = {"id": confirmation_id, "confirmation_id": confirmation_id, "plan_id": plan_id, "release_id": release_id, "operator_id": decision["operator_id"], "valid": True, "plan_snapshot": snapshot}
         return plan, confirmation
 
-    async def register(self, project_id: str, release_id: str, plan_state: dict[str, Any], confirmation_state: dict[str, Any] | None) -> dict[str, str]:
+    async def register(self, project_id: str, release_id: str, plan_state: dict[str, Any], confirmation_state: dict[str, Any] | None) -> None:
         """
         按计划登记各渠道的发布记录。
 
@@ -237,11 +236,7 @@ class PublishingService(BaseService):
             release_id: 预览中两份渠道成品的组合编号。
             plan_state: 工作流保存的发布计划引用。
             confirmation_state: 自动发布的确认记录，手动导出时为空。
-
-        Returns:
-            以渠道为键、发布编号为值的字典。
         """
-        publication_ids: dict[str, str] = {}
         async with self.db.transaction() as conn:
             await conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (f"register:{release_id}",))
             cursor = await conn.execute("SELECT * FROM publish_plans WHERE id = %s AND project_id = %s AND release_id = %s FOR UPDATE", (plan_state["id"], project_id, release_id))
@@ -267,7 +262,6 @@ class PublishingService(BaseService):
                 existing = await cursor.fetchone()
                 if existing:
                     # 同一成品、渠道和账号只保留一个有效发布记录，重复请求复用它。
-                    publication_ids[channel] = existing["id"]
                     continue
                 publication_id = new_id("publication")
                 status = "pending_export" if plan["mode"] == "manual" else "queued"
@@ -280,13 +274,11 @@ class PublishingService(BaseService):
                         "INSERT INTO jobs(id, project_id, job_type, payload, dedupe_key) VALUES (%s, %s, 'publication', %s, %s)",
                         (new_id("job"), project_id, Jsonb({"publication_id": publication_id}), f"publication:{publication_id}"),
                     )
-                publication_ids[channel] = publication_id
             project_status = "awaiting_export" if plan["mode"] == "manual" else "publishing"
             if await self._all_succeeded(conn, plan["id"]):
                 project_status = "published"
             await conn.execute("UPDATE projects SET status = %s, current_stage = 'publications_registered', updated_at = now() WHERE id = %s", (project_status, project_id))
-            await conn.execute("UPDATE workflow_runs SET status = 'completed', current_node = 'END', updated_at = now() WHERE project_id = %s", (project_id,))
-        return publication_ids
+            await conn.execute("UPDATE workflow_runs SET status = 'completed', updated_at = now() WHERE project_id = %s", (project_id,))
 
     async def preview(self, release_id: str) -> dict[str, Any]:
         """读取发布组合对应的小红书和公众号成品。"""
@@ -542,7 +534,7 @@ class PublishingService(BaseService):
                 (job_id, project_id, run["thread_id"], Jsonb({"action": "restart_preview", "release_id": release_id, "operator_id": operator_id, "reason": reason}), f"workflow:{project_id}"),
             )
             await conn.execute("UPDATE projects SET status = 'queued', current_stage = 'reopen_preview', updated_at = now() WHERE id = %s", (project_id,))
-            await conn.execute("UPDATE workflow_runs SET status = 'queued', current_node = 'reopen_preview', updated_at = now() WHERE project_id = %s", (project_id,))
+            await conn.execute("UPDATE workflow_runs SET status = 'queued', updated_at = now() WHERE project_id = %s", (project_id,))
             return {"job_id": job_id, "release_id": release_id, "status": "queued"}
 
     async def get_publication(self, publication_id: str) -> dict[str, Any]:

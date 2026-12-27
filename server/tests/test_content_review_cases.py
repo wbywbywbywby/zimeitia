@@ -1,15 +1,11 @@
-from types import SimpleNamespace
-from unittest.mock import AsyncMock
-
 import pytest
 
 from app.core.errors import DomainError
-from app.mock import MockEvidence
 from conftest import approve_current, create_project, drain_worker, progress, select_first_topic
 
 
 @pytest.mark.parametrize("missing", ["locator", "scope"])
-async def test_incomplete_evidence_blocks_both_services(client, runtime, missing):
+async def test_incomplete_evidence_blocks_approval(client, runtime, missing):
     project = await create_project(client, requirements="疫苗接种间隔")
     await drain_worker(runtime)
     await select_first_topic(client, runtime, project)
@@ -19,26 +15,17 @@ async def test_incomplete_evidence_blocks_both_services(client, runtime, missing
               "excerpt": "测试原文", "applicable_species": ["猫"], "verified": True}
     link = {"claim_id": claim["id"], "locator": "第一段", "scope": "猫", "source": source}
     link[missing] = ""
-    formal = runtime.services.evidence
-    set_id = await formal.supplement(project, draft["id"], draft["source_set_id"], [link])
-    data = SimpleNamespace(
-        drafts={draft["id"]: {**draft, "source_set_id": set_id}},
-        sources={set_id: await formal.list_sources(set_id)},
-        services=SimpleNamespace(reviews=AsyncMock()),
-    )
-    mock = MockEvidence(data)
-    actual = []
-    for service in (formal, mock):
-        result = await service.verify(project, draft["id"], set_id, {"species": "猫"})
-        check = result["check_result"]
-        assert not check["passed"]
-        assert check["evidence_record_ids"] == []
-        assert any(i["code"] == "missing_verified_veterinary_evidence" for i in check["issues"])
-        actual.append(check["issues"])
-    assert actual[0] == actual[1]
+    service = runtime.services.evidence
+    set_id = await service.supplement(project, draft["id"], draft["source_set_id"], [link])
+    result = await service.verify(project, draft["id"], set_id, {"species": "猫"})
+    check = result["check_result"]
+    assert not check["passed"]
+    assert check["evidence_record_ids"] == []
+    assert any(i["code"] == "missing_verified_veterinary_evidence" for i in check["issues"])
     payload = {"draft_version_id": draft["id"], "source_set_id": set_id}
-    with pytest.raises(DomainError, match="未通过核查") as exc:
-        await mock.validator("approve", payload)(None, {"type": "draft_review", "target_id": draft["id"]})
+    async with runtime.db.transaction() as conn:
+        with pytest.raises(DomainError, match="未通过核查") as exc:
+            await service.validator("approve", payload)(conn, result["pending_action"])
     assert exc.value.code == "evidence_blocked"
 
 

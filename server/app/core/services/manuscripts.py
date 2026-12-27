@@ -12,7 +12,6 @@ from psycopg.types.json import Jsonb
 from app.core.clinical import DISCLAIMER, is_clinical, strip_generic_advice
 from app.core.errors import DomainError, require
 from app.core.ids import new_id
-from app.core.services.base import BaseService
 from app.infrastructure.models import LLM
 
 
@@ -60,7 +59,7 @@ def prepare_draft(content: dict[str, Any]) -> dict[str, Any]:
     return {**content, "body": body, "claims": claims}
 
 
-class ManuscriptService(BaseService):
+class ManuscriptService:
     def __init__(self, db, llm: LLM) -> None:
         """
         绑定稿件存储和写作模型。
@@ -69,7 +68,7 @@ class ManuscriptService(BaseService):
             db: 业务数据库访问对象。
             llm: 文本模型实现，支持离线模板或外部接口。
         """
-        super().__init__(db)
+        self.db = db
         self.llm = llm
 
     async def get(self, version_id: str) -> dict[str, Any]:

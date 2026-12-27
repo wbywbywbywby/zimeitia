@@ -1,4 +1,4 @@
-"""小红书正式与模拟服务共享的规划、校验和单页渲染规则。"""
+"""小红书规划、校验和单页渲染规则。"""
 
 from dataclasses import dataclass
 from typing import Any

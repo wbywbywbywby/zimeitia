@@ -11,6 +11,12 @@ from app.main import app
 from app.worker import execute_claimed_job
 
 
+TEST_BRIEF = {
+    "brand_config_version": "brand-v1",
+    "species": "猫",
+    "audience": "第一次养猫的运营读者",
+    "requirements": "第一次带猫出门，航空箱里该放什么",
+}
 TEST_DSN = os.getenv("TEST_DATABASE_URL")
 
 
@@ -53,13 +59,7 @@ async def client(runtime: Runtime) -> AsyncIterator[httpx.AsyncClient]:
 
 
 async def create_project(client: httpx.AsyncClient, **brief_overrides) -> str:
-    brief = {
-        "brand_config_version": "brand-v1",
-        "species": "猫",
-        "audience": "第一次养猫的运营读者",
-        "requirements": "第一次带猫出门，航空箱里该放什么",
-        **brief_overrides,
-    }
+    brief = {**TEST_BRIEF, **brief_overrides}
     response = await client.post("/api/v1/projects", json={"brand_name": "验收品牌", "brief": brief})
     assert response.status_code == 202, response.text
     return response.json()["project_id"]

@@ -3,7 +3,7 @@ import { ref, reactive, watch } from 'vue'
 import { Download, RefreshCw, ExternalLink } from '@lucide/vue'
 import { channels } from './api'
 
-const props = defineProps({ items: Array, busy: Boolean, mock: Boolean })
+const props = defineProps({ items: Array, busy: Boolean })
 const emit = defineEmits(['action', 'download', 'replan'])
 const statuses = {
   pending_export: '待导出', awaiting_backfill: '已导出，待回填', succeeded: '已完成',
@@ -80,14 +80,14 @@ function submitReplan() {
 <template>
   <section class="panel">
     <div class="row between">
-      <h2>{{ mock ? '导出与模拟发布' : '导出与发布' }}</h2>
+      <h2>导出与发布</h2>
       <button id="replan-btn" :disabled="busy" @click="replanDialog.showModal()"><RefreshCw />重新预览</button>
     </div>
     <article v-for="pub in items" :key="pub.id" :data-publication="pub.id" :data-channel="pub.channel">
       <div class="row between">
         <div class="row">
           <h3>{{ channels[pub.channel] }}</h3>
-          <span class="muted">{{ pub.mode === 'manual' ? '手动发布' : mock ? '模拟自动发布' : '自动发布' }}</span>
+          <span class="muted">{{ pub.mode === 'manual' ? '手动发布' : '自动发布' }}</span>
           <span :class="{ warn: ['failed', 'result_unknown'].includes(pub.status), ok: pub.status === 'succeeded' }">
             {{ statuses[pub.status] || '待核实' }}
           </span>

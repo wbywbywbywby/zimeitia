@@ -54,14 +54,14 @@ def make_job(attempt=2):
 @pytest.mark.asyncio
 async def test_long_job_renews_lease_and_stops_after_completion():
     async def long_work():
-        await asyncio.sleep(0.12)
+        await asyncio.sleep(2.2)
 
     runtime, jobs = make_runtime(long_work)
     assert await execute_claimed_job(runtime, make_job())
     renewals_at_end = jobs.renew_count
     assert renewals_at_end >= 2
     assert jobs.completed == [2]
-    await asyncio.sleep(0.05)
+    await asyncio.sleep(1.05)
     assert jobs.renew_count == renewals_at_end
 
 
@@ -85,7 +85,7 @@ async def test_stale_worker_is_cancelled_and_cannot_complete_reclaimed_job():
 @pytest.mark.asyncio
 async def test_work_exception_cleans_up_heartbeat_and_records_failure():
     async def failing_work():
-        await asyncio.sleep(0.05)
+        await asyncio.sleep(1.2)
         raise RuntimeError("simulated failure")
 
     runtime, jobs = make_runtime(failing_work)
@@ -93,5 +93,5 @@ async def test_work_exception_cleans_up_heartbeat_and_records_failure():
     renewals_at_end = jobs.renew_count
     assert renewals_at_end >= 1
     assert jobs.failed and jobs.failed[0][0] == 2
-    await asyncio.sleep(0.05)
+    await asyncio.sleep(1.05)
     assert jobs.renew_count == renewals_at_end

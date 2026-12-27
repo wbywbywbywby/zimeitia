@@ -5,7 +5,8 @@
 同一条待办的有效决定只保存一次。
 """
 
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from typing import Any
 
 from psycopg import AsyncConnection
@@ -13,13 +14,39 @@ from psycopg.types.json import Jsonb
 
 from app.core.errors import DomainError, require
 from app.core.ids import new_id
-from app.core.services.base import BaseService
+from app.infrastructure.database import Database
 
 
 Validator = Callable[[AsyncConnection[Any], dict[str, Any]], Awaitable[dict[str, Any]]]
 
 
-class ReviewService(BaseService):
+class ReviewService:
+    def __init__(self, db: Database) -> None:
+        """
+        保存业务数据库访问对象。
+
+        Args:
+            db: 业务数据库访问对象。
+        """
+        self.db = db
+
+    @asynccontextmanager
+    async def transaction(self, conn: AsyncConnection[Any] | None = None) -> AsyncIterator[AsyncConnection[Any]]:
+        """
+        获取当前操作使用的事务连接。
+
+        Args:
+            conn: 已有事务连接，省略时由本方法开启新的事务。
+
+        Returns:
+            在异步上下文内提供可执行 SQL 的连接。
+        """
+        if conn is not None:
+            yield conn
+        else:
+            async with self.db.transaction() as new_conn:
+                yield new_conn
+
     async def create_task(
         self,
         project_id: str,
@@ -64,8 +91,8 @@ class ReviewService(BaseService):
                 (task_type, project_id),
             )
             await tx.execute(
-                "UPDATE workflow_runs SET status = 'waiting', current_node = %s, updated_at = now() WHERE project_id = %s",
-                (task_type, project_id),
+                "UPDATE workflow_runs SET status = 'waiting', updated_at = now() WHERE project_id = %s",
+                (project_id,),
             )
             return self.serialize_task(row)
 
@@ -160,8 +187,8 @@ class ReviewService(BaseService):
                 (f"resume_{task['type']}", project_id),
             )
             await conn.execute(
-                "UPDATE workflow_runs SET status = 'queued', current_node = %s, updated_at = now() WHERE project_id = %s",
-                (f"resume_{task['type']}", project_id),
+                "UPDATE workflow_runs SET status = 'queued', updated_at = now() WHERE project_id = %s",
+                (project_id,),
             )
             return {"decision_id": decision_id, "job_id": job_id, "duplicate": False, "status": "queued"}
 

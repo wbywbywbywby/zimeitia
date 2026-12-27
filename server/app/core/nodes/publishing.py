@@ -18,7 +18,7 @@ async def prepare_preview(state: AgentState, services: Services):
 
     Args:
         state: 当前已审版本、两渠道成品和发布计划等工作流数据。
-        services: 运行环境提供的业务服务集合。模拟模式使用内存实现。
+        services: 运行环境提供的业务服务集合。
 
     Returns:
         成品组合编号 release_id 和待办 pending_action。
@@ -36,7 +36,7 @@ async def review_release(state: AgentState, services: Services):
 
     Args:
         state: 当前已审版本、两渠道成品和发布计划等工作流数据。
-        services: 运行环境提供的业务服务集合。模拟模式使用内存实现。
+        services: 运行环境提供的业务服务集合。
 
     Returns:
         发布计划、自动发布确认记录和清空的待办。手动方式的确认记录为空。
@@ -54,12 +54,12 @@ async def register_publications(state: AgentState, services: Services):
 
     Args:
         state: 当前已审版本、两渠道成品和发布计划等工作流数据。
-        services: 运行环境提供的业务服务集合。模拟模式使用内存实现。
+        services: 运行环境提供的业务服务集合。
 
     Returns:
-        按渠道索引的发布编号 publication_ids。
+        登记结果由发布记录接口查询，工作流状态无需更新。
     """
-    ids = await services.publishing.register(
+    await services.publishing.register(
         state["project_id"], state["release_id"], state["publish_plan"], state.get("publish_confirmation")
     )
-    return {"publication_ids": ids}
+    return {}

@@ -94,7 +94,7 @@ class CardRenderer:
 
     @classmethod
     def from_settings(cls, settings: Settings) -> "CardRenderer":
-        """正式服务和模拟服务共用配图配置，密钥留空时使用本地模板。"""
+        """密钥留空时使用本地模板。"""
         generator = QwenImage(settings) if settings.active_image_model != "local" else None
         return cls(settings.font_path, settings.card_template_path, generator=generator,
                    pet_appearances=settings.pet_appearances)

@@ -1,12 +1,12 @@
 <script setup>
 import { nextTick, ref, watch } from 'vue'
-import { ArrowRight, Sparkles } from '@lucide/vue'
-import { api, storage } from './api'
+import { ArrowRight } from '@lucide/vue'
+import { storage } from './api'
 
-const props = defineProps({ busy: Boolean, mock: Boolean, brands: Array })
+const props = defineProps({ busy: Boolean, brands: Array })
 const emit = defineEmits(['create', 'error'])
 const brandId = ref('')
-const brand = ref('宠物研究所')
+const brand = ref('')
 const appearance = ref('')
 const references = ref([])
 const form = ref(null)
@@ -48,19 +48,9 @@ watch(() => props.brands, brands => {
   }
 }, { immediate: true })
 const brief = ref({
-  brand_config_version: 'demo-v1', species: '猫',
-  audience: '第一次养猫的读者', requirements: '', tone: '温和、清楚、不制造焦虑'
+  brand_config_version: 'v1', species: '',
+  audience: '', requirements: '', tone: '温和、清楚、不制造焦虑'
 })
-
-async function example() {
-  try {
-    const { example_request } = await api('/demo')
-    brand.value = example_request.brand_name
-    brief.value = example_request.brief
-  } catch (error) {
-    emit('error', error.message)
-  }
-}
 
 function submit() {
   if (!brief.value.requirements) return emit('error', '请填写题目或创作要求')
@@ -78,10 +68,7 @@ function submit() {
 
 <template>
   <form ref="form" class="panel brief" @submit.prevent="submit">
-    <div class="row between">
-      <h2>新建项目</h2>
-      <button v-if="mock" type="button" class="ghost" :disabled="busy" @click="example"><Sparkles />填入示例</button>
-    </div>
+    <h2>新建项目</h2>
     <label>题目 / 创作要求 <span class="required">*</span>
       <textarea id="requirements" v-model.trim="brief.requirements" rows="5" required
         placeholder="例如，写一篇关于猫咪半夜跑酷的科普，解释原因，并给出三个实用建议。"></textarea>

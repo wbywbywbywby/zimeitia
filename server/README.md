@@ -2,29 +2,25 @@
 
 FastAPI + LangGraph 1.x + PostgreSQL 的四层架构服务端。FastAPI 负责接入层，独立 Worker 领取 PostgreSQL 中的后台任务，执行 LangGraph 工作流与平台发布。
 
-## 本地模拟运行
+## 本地启动
 
-双击 `server/start-mock.bat`，或在 `server/` 下运行 `uv run --locked python scripts\run_mock.py`。已有 .venv 时，批处理直接使用其中的 Python。首次安装依赖需要 uv。
+首次使用请按下方「一次装好」配置 PostgreSQL 和 `server/.env`，并安装 Node.js 和 npm。确认数据库正在运行后，双击根目录的 `start.bat`。脚本转调 `start-postgres.bat`，执行迁移，启动 API、独立 Worker 和 Vue 工作台。
 
-启动模拟服务后，双击项目根目录的 `start.bat` 打开 Vue 工作台。点「填入示例」或填写创作要求，再点「开始创作」，依次选题、审稿、预览小红书与公众号成品，最后手动导出 ZIP 或模拟自动发布。
-
-也可以直接访问终端显示的 `/docs` 地址调试接口。`/demo` 返回示例项目和待办的 JSON。默认端口为 8000，占用时依次尝试 8001 至 8009。可用 `--port` 指定端口。按 Ctrl+C 停止本次启动的服务。
-
-此模式使用进程内模拟记录、可配置的文字模型、LangGraph 内存检查点和测试发布器。API 内置后台任务处理，无需配置 PostgreSQL、模型密钥或单独启动 Worker。重启会清空模拟记录和临时产物，请提前下载需要的导出包。模拟数据仅供演示。
+打开 [工作台](http://127.0.0.1:5174/) 填写创作要求，或访问 [API 文档](http://127.0.0.1:8010/docs)。保留启动窗口，按 Ctrl+C 停止本次启动的服务。数据库单独管理。
 
 ## 接入 DeepSeek 文字模型
 
-在 server/.env 中填写 LLM_API_KEY，保留 LLM_PROVIDER=auto。默认使用 deepseek-flash 和 https://api.deepseek.com，密钥为空时使用离线模板。正式模式和模拟模式均可使用。修改配置后需重新启动对应进程。启动脚本会复用已有模拟服务，若需要重新载入密钥，可以用 start-mock.bat --port 8003 启动新实例，保留旧实例的临时数据。
+在 server/.env 中填写 LLM_API_KEY，保留 LLM_PROVIDER=auto。默认使用 deepseek-flash 和 https://api.deepseek.com，密钥为空时使用离线模板。修改配置后重启 API 与 Worker。
 
-通过 /health 查看实际文字模型。模拟模式启动时的示例选题使用本地模板，新建项目、换一批选题、写稿和改稿会调用模型。启用后会向模型发送创作要求、参考资料、候选题或改稿内容。线上接口需要可用的密钥和余额。
+通过 /health 查看实际文字模型。启用后会向模型发送创作要求、参考资料、候选题或改稿内容。线上接口需要可用的密钥和余额。
 
 ## 小红书插画与模板排版
 
 批准稿件后，系统生成 5～6 张卡片，依次为 1 张封面、3～4 张内容页和 1 张总结页。每页保留已审原文摘录和画面描述 `visual_brief`。配套短文扩写清单，附互动问题和 6～8 个标签。涉及诊疗时，卡片保留适用条件、就医提示和兽医诊疗边界。
 
-正式模式与模拟模式共用图片配置。文字模型和图片模型各自选择是否联网。图片服务只收到插画提示词。Pillow 在本地排版品牌、标题、正文、页码与证据提示。封面用下半部的大幅插画，内页用右侧或右下角的小幅插画。无生图密钥时直接用纯模板，仍可预览、导出和发布。
+文字模型和图片模型各自选择是否联网。图片服务只收到插画提示词。Pillow 在本地排版品牌、标题、正文、页码与证据提示。封面用下半部的大幅插画，内页用右侧或右下角的小幅插画。无生图密钥时直接用纯模板，仍可预览、导出和发布。
 
-在 `server/.env` 中设置以下变量。启动模拟服务或重启正式 API 与 Worker 后，访问 `/health` 查看 `image_model`，显示 `local` 表示纯模板。已有模拟进程可能复用旧代码，可指定空闲端口启动新实例。
+在 `server/.env` 中设置以下变量。重启 API 与 Worker 后，访问 `/health` 查看 `image_model`，显示 `local` 表示纯模板。
 
 | 变量 | 说明 |
 | --- | --- |
@@ -66,6 +62,8 @@ uv run python -m app.migrate
 ```
 
 ## 启动
+
+升级旧库前先停止旧版 API 和 Worker。迁移 `004` 会删除 `workflow_runs.current_node`，项目进度仍由 `projects.current_stage` 提供。启动脚本会自动迁移，手动启动前请运行 `uv run python -m app.migrate`。
 
 ```powershell
 # API（http://127.0.0.1:8000，OpenAPI 文档 /docs）

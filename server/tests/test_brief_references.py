@@ -6,12 +6,12 @@ from pydantic import ValidationError
 from app.api.dependencies import Operator, check_verified_sources
 from app.api.schemas.requests import ProjectCreate
 from app.core.errors import DomainError
-from app.mock import DEMO_BRIEF
+from conftest import TEST_BRIEF
 
 
 def project_with_reference(**fields):
     first = {"title": "待核对的参考资料", "source_type": "other"}
-    return ProjectCreate(brief={**DEMO_BRIEF, "references": [first, {**first, **fields}]})
+    return ProjectCreate(brief={**TEST_BRIEF, "references": [first, {**first, **fields}]})
 
 
 @pytest.mark.parametrize(("field", "value"), [

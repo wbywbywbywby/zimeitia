@@ -20,7 +20,7 @@ async def review_draft(state: AgentState, services: Services):
 
     Args:
         state: 包含当前待办、稿件版本及核查结果的工作流状态。
-        services: 运行环境提供的业务服务集合。模拟模式使用内存实现。
+        services: 运行环境提供的业务服务集合。
 
     Returns:
         审核决定 review_decision 和清空的 pending_action。
@@ -40,7 +40,7 @@ async def approve_version(state: AgentState, services: Services):
 
     Args:
         state: 包含当前待办、稿件版本及核查结果的工作流状态。
-        services: 运行环境提供的业务服务集合。模拟模式使用内存实现。
+        services: 运行环境提供的业务服务集合。
 
     Returns:
         锁定的 approved_version_id 和清空的审核决定。

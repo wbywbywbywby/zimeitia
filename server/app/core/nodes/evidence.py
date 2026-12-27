@@ -16,7 +16,7 @@ async def prepare_sources(state: AgentState, services: Services):
 
     Args:
         state: 项目、稿件版本、资料集及人工决定等工作流数据。
-        services: 运行环境提供的业务服务集合。模拟模式使用内存实现。
+        services: 运行环境提供的业务服务集合。
 
     Returns:
         当前资料集编号 source_set_id。
@@ -31,7 +31,7 @@ async def verify_draft(state: AgentState, services: Services):
 
     Args:
         state: 项目、稿件版本、资料集及人工决定等工作流数据。
-        services: 运行环境提供的业务服务集合。模拟模式使用内存实现。
+        services: 运行环境提供的业务服务集合。
 
     Returns:
         核查结果 check_result、审核待办 pending_action 和清空的旧决定。
@@ -45,7 +45,7 @@ async def update_sources(state: AgentState, services: Services):
 
     Args:
         state: 项目、稿件版本、资料集及人工决定等工作流数据。
-        services: 运行环境提供的业务服务集合。模拟模式使用内存实现。
+        services: 运行环境提供的业务服务集合。
 
     Returns:
         新资料集编号，旧核查结果、人工决定和待办清空。

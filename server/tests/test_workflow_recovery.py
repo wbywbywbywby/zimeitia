@@ -4,6 +4,32 @@ from unittest.mock import AsyncMock
 import pytest
 
 from app.core.runner import WorkflowRunner
+from app.core.state import AgentState, initial_state
+
+
+async def test_resume_checkpoint_with_legacy_publication_ids(client, runtime, monkeypatch):
+    from app.core import graph
+    from conftest import progress, select_first_topic, TEST_BRIEF
+
+    class LegacyState(AgentState, total=False):
+        publication_ids: dict[str, str]
+
+    project = await runtime.services.projects.create(TEST_BRIEF, "旧版项目")
+    project_id = project["project_id"]
+    job = await runtime.jobs.claim(job_type="workflow")
+    assert job["payload"] == {"action": "start"}
+    config = runtime.runner.config(project["thread_id"])
+    with monkeypatch.context() as patch:
+        patch.setattr(graph, "AgentState", LegacyState)
+        legacy = graph.build_graph(runtime.services, runtime.graph.checkpointer)
+        await legacy.ainvoke({**initial_state(project_id, TEST_BRIEF), "publication_ids": {}}, config)
+        assert "publication_ids" in (await legacy.aget_state(config)).values
+
+    assert await runtime.jobs.complete(job)
+    await select_first_topic(client, runtime, project_id)
+    state = await progress(client, project_id)
+    assert state["pending_action"]["type"] == "draft_review"
+    assert "publication_ids" not in (await runtime.graph.aget_state(config)).values
 
 
 @pytest.mark.asyncio

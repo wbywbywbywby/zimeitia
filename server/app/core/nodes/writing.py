@@ -14,7 +14,7 @@ async def write_draft(state: AgentState, services: Services):
 
     Args:
         state: 选题、创作要求和资料集等工作流数据。改稿时还包含父稿编号和修改意见。
-        services: 运行环境提供的业务服务集合。模拟模式使用内存实现。
+        services: 运行环境提供的业务服务集合。
 
     Returns:
         初稿版本编号及清空的核查结果、审核决定。
@@ -30,7 +30,7 @@ async def revise_draft(state: AgentState, services: Services):
 
     Args:
         state: 选题、创作要求和资料集等工作流数据。改稿时还包含父稿编号和修改意见。
-        services: 运行环境提供的业务服务集合。模拟模式使用内存实现。
+        services: 运行环境提供的业务服务集合。
 
     Returns:
         新稿编号，同时清空旧核查、批准、渠道成品及发布相关字段。
@@ -47,5 +47,5 @@ async def revise_draft(state: AgentState, services: Services):
         "draft_version_id": manuscript["id"], "check_result": None, "review_decision": None,
         "approved_version_id": None, "xhs_result": None, "wechat_result": None,
         "generation_status": None, "release_id": None, "publish_plan": None,
-        "publish_confirmation": None, "publication_ids": {},
+        "publish_confirmation": None,
     }

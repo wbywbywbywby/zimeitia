@@ -47,7 +47,7 @@ async def create_project(data: ProjectCreate, operator: Operator = Depends(curre
     Args:
         data: 创作要求以及已有品牌编号或新品牌名称。
         operator: 由身份依赖解析出的操作人及权限。
-        services: 运行环境提供的业务服务集合。模拟模式使用内存实现。
+        services: 运行环境提供的业务服务集合。
 
     Returns:
         品牌、项目、工作流线程和任务编号。HTTP 202 表示已接收。
@@ -69,7 +69,7 @@ async def project_progress(project_id: str, services: Services = Depends(get_ser
 
     Args:
         project_id: 本次创作任务的编号。
-        services: 运行环境提供的业务服务集合。模拟模式使用内存实现。
+        services: 运行环境提供的业务服务集合。
 
     Returns:
         项目状态、允许操作、最新稿件摘要和成品组合信息。
@@ -97,7 +97,7 @@ async def sources(project_id: str, source_set_id: str | None = None, services: S
     Args:
         project_id: 本次创作任务的编号。
         source_set_id: 可选的资料集编号，省略时使用最新稿件关联的资料集。
-        services: 运行环境提供的业务服务集合。模拟模式使用内存实现。
+        services: 运行环境提供的业务服务集合。
 
     Returns:
         指定资料集或最新稿件使用的资料集。没有可用资料集时返回 404。
@@ -138,7 +138,7 @@ async def job(job_id: str, services: Services = Depends(get_services)):
 
     Args:
         job_id: 后台任务编号。
-        services: 运行环境提供的业务服务集合。模拟模式使用内存实现。
+        services: 运行环境提供的业务服务集合。
 
     Returns:
         任务类型、状态、执行次数及可用的错误信息。

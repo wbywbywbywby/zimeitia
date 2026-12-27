@@ -1,21 +1,17 @@
-"""两种运行模式通过同一组 HTTP 断言检查项目与品牌列表。"""
+"""通过 HTTP 检查项目与品牌列表。"""
 
 from datetime import datetime
 
-import httpx
-
-from app import mock
 from app.config import Settings
-from app.main import app
-from conftest import drain_worker, progress
+from conftest import TEST_BRIEF, drain_worker, progress
 
 
 PROJECTS = "/api/v1/projects"
 BRANDS = "/api/v1/brands"
 
 
-async def check_lists(client, runtime, drain):
-    brief = {**mock.DEMO_BRIEF, "requirements": "写一份带猫出门的准备清单"}
+async def test_postgres_project_and_brand_lists(client, runtime):
+    brief = {**TEST_BRIEF, "requirements": "写一份带猫出门的准备清单"}
     runtime.settings.operator_keys = Settings(_env_file=None, OPERATOR_KEYS={
         "admin": {"key": "test-admin", "role": "admin"},
         "editor": {"key": "test-editor", "brand_ids": []},
@@ -36,7 +32,7 @@ async def check_lists(client, runtime, drain):
 
     first = await create(brand_name="甲品牌")
     other = await create(brand_name="乙品牌")
-    await drain()
+    await drain_worker(runtime)
     first_id = first["project_id"]
     brand_id = first["brand_id"]
     state = await progress(client, first_id)
@@ -47,7 +43,7 @@ async def check_lists(client, runtime, drain):
         json={"action": "select", "batch_id": batch["id"], "topic_id": batch["topics"][0]["id"]},
     )
     assert response.status_code == 202, response.text
-    await drain()
+    await drain_worker(runtime)
     state = await progress(client, first_id)
     rows = await items(PROJECTS)
     assert [row["id"] for row in rows] == [first_id, other["project_id"]]
@@ -83,24 +79,7 @@ async def check_lists(client, runtime, drain):
 
     reused = await create(brand_id=brand_id)
     assert reused["brand_id"] == brand_id
-    await drain()
+    await drain_worker(runtime)
     assert [row["id"] for row in await items(PROJECTS, brand_id=brand_id)] == [reused["project_id"], first_id]
     client.headers.update({"X-Operator-Id": "admin", "X-API-Key": "test-admin"})
     assert await items(BRANDS) == brands
-
-
-async def test_mock_project_and_brand_lists(monkeypatch):
-    settings = Settings(_env_file=None, LLM_PROVIDER="local", IMAGE_PROVIDER="local", OPERATOR_KEYS={})
-    monkeypatch.setattr(mock, "get_settings", lambda: settings)
-    runtime = mock.MockRuntime()
-    monkeypatch.setattr(app.state, "runtime", runtime, raising=False)
-    try:
-        transport = httpx.ASGITransport(app=app)
-        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-            await check_lists(client, runtime, runtime.queue.join)
-    finally:
-        await runtime.close()
-
-
-async def test_postgres_project_and_brand_lists(client, runtime):
-    await check_lists(client, runtime, lambda: drain_worker(runtime))

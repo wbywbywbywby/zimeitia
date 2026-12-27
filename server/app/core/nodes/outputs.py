@@ -12,33 +12,19 @@ from app.core.services.container import Services
 from app.core.state import AgentState
 
 
-async def _brand_id(state: AgentState, services: Services) -> str:
-    """
-    从项目记录读取品牌归属。
-
-    Args:
-        state: 已审稿件、核查结果和渠道制作进度等工作流数据。
-        services: 运行环境提供的业务服务集合。模拟模式使用内存实现。
-
-    Returns:
-        品牌编号，用于组织成品文件。
-    """
-    return await services.projects.get_brand_id(state["project_id"])
-
-
 async def build_xhs(state: AgentState, services: Services):
     """
     把已审稿件制作成小红书图文包。
 
     Args:
         state: 已审稿件、核查结果和渠道制作进度等工作流数据。
-        services: 运行环境提供的业务服务集合。模拟模式使用内存实现。
+        services: 运行环境提供的业务服务集合。
 
     Returns:
         xhs_result，包括图片、配套文案、来源版本和失败页等信息。
     """
     result = await services.xhs.build(
-        state["project_id"], await _brand_id(state, services), state["brief"], state["approved_version_id"], state["check_result"]
+        state["project_id"], await services.projects.get_brand_id(state["project_id"]), state["brief"], state["approved_version_id"], state["check_result"]
     )
     return {"xhs_result": result}
 
@@ -49,13 +35,13 @@ async def build_wechat(state: AgentState, services: Services):
 
     Args:
         state: 已审稿件、核查结果和渠道制作进度等工作流数据。
-        services: 运行环境提供的业务服务集合。模拟模式使用内存实现。
+        services: 运行环境提供的业务服务集合。
 
     Returns:
         wechat_result，包括文章文件、摘要、来源版本和制作状态。
     """
     result = await services.wechat.build(
-        state["project_id"], await _brand_id(state, services), state["brief"], state["approved_version_id"], state["check_result"]
+        state["project_id"], await services.projects.get_brand_id(state["project_id"]), state["brief"], state["approved_version_id"], state["check_result"]
     )
     return {"wechat_result": result}
 
@@ -66,7 +52,7 @@ async def collect_outputs(state: AgentState, services: Services):
 
     Args:
         state: 已审稿件、核查结果和渠道制作进度等工作流数据。
-        services: 运行环境提供的业务服务集合。模拟模式使用内存实现。
+        services: 运行环境提供的业务服务集合。
 
     Returns:
         生成状态 generation_status。全部就绪时清空待办，否则附带重试待办。
@@ -93,7 +79,7 @@ async def await_retry(state: AgentState, services: Services):
 
     Args:
         state: 已审稿件、核查结果和渠道制作进度等工作流数据。
-        services: 运行环境提供的业务服务集合。模拟模式使用内存实现。
+        services: 运行环境提供的业务服务集合。
 
     Returns:
         清空当前重试待办，下一步由 repair_outputs 处理失败项。
@@ -109,13 +95,13 @@ async def repair_outputs(state: AgentState, services: Services):
 
     Args:
         state: 已审稿件、核查结果和渠道制作进度等工作流数据。
-        services: 运行环境提供的业务服务集合。模拟模式使用内存实现。
+        services: 运行环境提供的业务服务集合。
 
     Returns:
         需要替换的渠道结果。已通过的渠道保留在原状态中。
     """
     updates = {}
-    brand_id = await _brand_id(state, services)
+    brand_id = await services.projects.get_brand_id(state["project_id"])
     xhs = state.get("xhs_result")
     wechat = state.get("wechat_result")
     if not xhs or xhs["status"] != "ready" or xhs["source_version_id"] != state["approved_version_id"]:

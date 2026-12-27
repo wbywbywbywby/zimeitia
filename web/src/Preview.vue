@@ -3,7 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { ChevronLeft, ChevronRight, Download, Send, X } from '@lucide/vue'
 import { api, projects, channels, fetchAsset } from './api'
 
-const props = defineProps({ preview: Object, projectId: String, busy: Boolean, mock: Boolean })
+const props = defineProps({ preview: Object, projectId: String, busy: Boolean })
 const emit = defineEmits(['decision', 'error'])
 const tab = ref('xhs')
 const viewed = ref(false)
@@ -105,12 +105,12 @@ function submit() {
     <iframe v-else title="公众号文章预览" sandbox :srcdoc="preview.wechat.article_html"></iframe>
     <div class="actions">
       <span v-if="!viewed" class="muted">请先预览微信公众号文章</span>
-      <button id="auto-btn" :disabled="busy || loading" @click="confirmRelease('auto')"><Send />{{ mock ? '模拟发布' : '自动发布' }}</button>
+      <button id="auto-btn" :disabled="busy || loading" @click="confirmRelease('auto')"><Send />自动发布</button>
       <button id="manual-btn" class="primary" :disabled="busy || loading" @click="confirmRelease('manual')"><Download />确认并导出</button>
     </div>
     <dialog ref="dialog">
       <div class="row between">
-        <h2>{{ mode === 'manual' ? '确认导出内容' : mock ? '确认模拟发布' : '确认自动发布' }}</h2>
+        <h2>{{ mode === 'manual' ? '确认导出内容' : '确认自动发布' }}</h2>
         <button class="ghost" aria-label="关闭" @click="dialog.close()"><X /></button>
       </div>
       <div v-for="(name, channel) in channels" :key="channel">
@@ -131,12 +131,12 @@ function submit() {
       </div>
       <label v-if="mode === 'auto'" class="choice">
         <input type="checkbox" id="publish-confirm" v-model="confirmed">
-        我已核对平台、账号和内容，确认{{ mock ? '模拟' : '' }}发布
+        我已核对平台、账号和内容，确认发布
       </label>
       <div class="actions">
         <button @click="dialog.close()">取消</button>
         <button id="confirm-btn" class="primary" :disabled="busy || !canSubmit" @click="submit">
-          {{ mode === 'manual' ? '确认导出' : mock ? '模拟发布' : '确认发布' }}
+          {{ mode === 'manual' ? '确认导出' : '确认发布' }}
         </button>
       </div>
     </dialog>
