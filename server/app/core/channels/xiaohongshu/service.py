@@ -10,17 +10,27 @@ from typing import Any
 
 from psycopg.types.json import Jsonb
 
-from app.core.channels.xiaohongshu.production import prepare_cards
+from app.core.channels.production import load_build_context
+from app.core.channels.xiaohongshu.production import prepare_cards, render_options
 from app.core.errors import require
 from app.core.ids import new_id
 from app.core.services.manuscripts import ManuscriptService
-from app.infrastructure.models import LLM
-from app.infrastructure.rendering import CardRenderer
+from app.infrastructure.models import LocalLLM, OpenAICompatibleLLM
+from app.infrastructure.rendering import CardRenderer, RenderError
 from app.infrastructure.storage import FileStorage
 
 
+def _page_error(reasons: dict[int, str]) -> dict[str, Any] | None:
+    if reasons:
+        return {"failed_pages": sorted(reasons), "reasons": {str(page): reason for page, reason in reasons.items()}}
+    return None
+
+
 class XiaohongshuService:
-    def __init__(self, db, llm: LLM, renderer: CardRenderer, storage: FileStorage, manuscripts: ManuscriptService) -> None:
+    def __init__(
+        self, db, llm: LocalLLM | OpenAICompatibleLLM, renderer: CardRenderer,
+        storage: FileStorage, manuscripts: ManuscriptService,
+    ) -> None:
         """
         绑定文本模型、渲染器、持久化和稿件读取服务。
 
@@ -34,13 +44,13 @@ class XiaohongshuService:
         self.db = db
         self.llm = llm
         self.renderer = renderer
+        self.image_slots = asyncio.Semaphore(2)
         self.storage = storage
         self.manuscripts = manuscripts
 
     async def build(
         self,
         project_id: str,
-        brand_id: str,
         brief: dict[str, Any],
         approved_version_id: str,
         check_result: dict[str, Any],
@@ -54,7 +64,6 @@ class XiaohongshuService:
 
         Args:
             project_id: 本次创作任务的编号。
-            brand_id: 品牌编号。
             brief: 创作要求，包含物种、受众、写作要求等信息。
             approved_version_id: 已批准的稿件版本编号。
             check_result: 与稿件和资料版本对应的核查结果。
@@ -63,96 +72,96 @@ class XiaohongshuService:
         Returns:
             标题、文案、标签、卡片计划、图像列表、失败页和制作状态。
         """
-        require(check_result.get("draft_version_id") == approved_version_id and check_result.get("passed") is True, "unapproved_source", "小红书成品只能读取核查通过的已审版本")
+        latest = await load_build_context(self.db, project_id, approved_version_id, check_result, "xhs")
+        if latest["id"]:
+            if not previous or latest["id"] != previous.get("id"):
+                previous = await self._result_from_row(latest)
+            if previous["status"] == "ready":
+                return previous
         manuscript = await self.manuscripts.get(approved_version_id)
-        if previous is None:
-            latest = await self.db.fetch_one(
-                "SELECT * FROM channel_products WHERE project_id = %s AND source_version_id = %s AND channel = 'xhs' ORDER BY version_no DESC LIMIT 1",
-                (project_id, approved_version_id),
-            )
-            if latest:
-                previous = await self.result(latest["id"])
-                if previous["status"] == "ready":
-                    return previous
-        project = await self.db.fetch_one(
-            "SELECT p.brand_snapshot, b.name FROM projects p JOIN brands b ON p.brand_id = b.id WHERE p.id = %s",
-            (project_id,),
-        )
-        brand = {"name": project["name"], **(project["brand_snapshot"] or {})}
-        batch = await prepare_cards(self.llm, brief, manuscript, brand, check_result, previous)
-        plan, errors = batch.plan, batch.errors
-        cards = plan["cards"]
-        version_row = await self.db.fetch_one(
-            "SELECT COALESCE(MAX(version_no), 0) + 1 AS n FROM channel_products WHERE project_id = %s AND source_version_id = %s AND channel = 'xhs'",
-            (project_id, approved_version_id),
-        )
-        version_no = version_row["n"]
+        brand_id = latest["brand_id"]
+        brand = {"name": latest["name"], **(latest["brand_snapshot"] or {})}
+        plan, errors, reusable = await prepare_cards(self.llm, brief, manuscript, approved_version_id, previous)
+        cards = plan.get("cards")
+        version_no = (latest["version_no"] or 0) + 1
         product_id = new_id("xhspkg")
         await self.db.execute(
             "INSERT INTO channel_products(id, project_id, source_version_id, channel, version_no, status, content, error) "
             "VALUES (%s, %s, %s, 'xhs', %s, 'building', %s, %s)",
-            (product_id, project_id, approved_version_id, version_no, Jsonb({"plan": plan}),
-             Jsonb({"failed_pages": sorted(errors)} if errors else None)),
+            (product_id, project_id, approved_version_id, version_no, Jsonb({"plan": plan}), Jsonb(_page_error(errors))),
         )
 
         async def save_page(page: int, card: dict[str, Any]) -> None:
             try:
-                if page in batch.reusable:
-                    old = batch.reusable[page]
+                if page in reusable:
+                    old = reusable[page]
                     relative, checksum = old["relative_path"], old["sha256"]
                     metadata = {**old["metadata"], "reused_from_asset_id": old["id"]}
                 else:
-                    content, metadata = await batch.render(self.renderer, card)
+                    async with self.image_slots:
+                        content, metadata = await self.renderer.render_card(card, **options)
+                    metadata.update(title=card["title"], source_excerpt=card["source_excerpt"])
                     relative = f"{brand_id}/{project_id}/{approved_version_id}/xhs/{product_id}/page-{page:02d}.png"
                     checksum = self.storage.write_bytes(relative, content)
-                await self.db.execute(
-                    "INSERT INTO assets(id, project_id, source_version_id, channel, product_id, page_no, kind, relative_path, sha256, mime_type, status, metadata) "
-                    "VALUES (%s, %s, %s, 'xhs', %s, %s, 'xhs_image', %s, %s, 'image/png', 'ready', %s)",
-                    (new_id("asset"), project_id, approved_version_id, product_id, page, relative, checksum, Jsonb(metadata)),
-                )
-            except Exception as exc:
+            except (RenderError, ValueError, OSError) as exc:
                 errors[page] = str(exc)
+                return
+            await self.db.execute(
+                "INSERT INTO assets(id, project_id, source_version_id, channel, product_id, page_no, kind, relative_path, sha256, mime_type, status, metadata) "
+                "VALUES (%s, %s, %s, 'xhs', %s, %s, 'xhs_image', %s, %s, 'image/png', 'ready', %s)",
+                (new_id("asset"), project_id, approved_version_id, product_id, page, relative, checksum, Jsonb(metadata)),
+            )
 
-        await asyncio.gather(*(save_page(page, card) for page, card in enumerate(cards, 1) if page not in errors))
-        assets = await self.db.fetch_all("SELECT * FROM assets WHERE product_id = %s AND kind = 'xhs_image' ORDER BY page_no", (product_id,))
-        ready_pages = {asset["page_no"] for asset in assets}
-        for page in range(1, len(cards) + 1):
-            if page not in ready_pages and page not in errors:
-                errors[page] = "图片未生成"
-        for asset in assets:
-            if asset["metadata"].get("text_overflow"):
-                errors[asset["page_no"]] = "文字溢出"
-        status = "ready" if not errors and len(assets) == len(cards) else "failed"
-        error = {"failed_pages": sorted(errors), "reasons": {str(k): v for k, v in errors.items()}} if errors else None
-        await self.db.execute(
-            "UPDATE channel_products SET status = %s, error = %s, updated_at = now() WHERE id = %s",
-            (status, Jsonb(error), product_id),
+        if isinstance(cards, list):
+            options = render_options(brief, brand, manuscript, check_result, len(cards))
+            outcomes = await asyncio.gather(*(
+                save_page(page, card) for page, card in enumerate(cards, 1) if page not in errors
+            ), return_exceptions=True)
+            for outcome in outcomes:
+                if isinstance(outcome, BaseException):
+                    raise outcome
+        status = "failed" if errors else "ready"
+        row = await self.db.fetch_one(
+            "UPDATE channel_products SET status = %s, error = %s, updated_at = now() WHERE id = %s "
+            "RETURNING id, source_version_id, version_no, status, content, error",
+            (status, Jsonb(_page_error(errors)), product_id),
         )
-        return await self.result(product_id)
-
+        return await self._result_from_row(row)
 
     async def result(self, product_id: str) -> dict[str, Any]:
         """读取小红书成品及所有图片资源。"""
-        row = await self.db.fetch_one("SELECT * FROM channel_products WHERE id = %s AND channel = 'xhs'", (product_id,))
+        row = await self.db.fetch_one(
+            "SELECT id, source_version_id, version_no, status, content, error FROM channel_products "
+            "WHERE id = %s AND channel = 'xhs'", (product_id,),
+        )
         require(row is not None, "xhs_product_not_found", "小红书成品不存在", status_code=404)
-        assets = await self.db.fetch_all("SELECT * FROM assets WHERE product_id = %s AND kind = 'xhs_image' ORDER BY page_no", (product_id,))
+        return await self._result_from_row(row)
+
+    async def _result_from_row(self, row: dict[str, Any]) -> dict[str, Any]:
+        assets = await self.db.fetch_all(
+            "SELECT * FROM assets WHERE product_id = %s AND kind = 'xhs_image' ORDER BY page_no", (row["id"],),
+        )
         plan = row["content"]["plan"]
         error = row["error"]
         status = row["status"]
+        cards = plan.get("cards")
         if status == "building":
             status = "failed"
-            missing = sorted(set(range(1, len(plan["cards"]) + 1)) - {a["page_no"] for a in assets})
-            error = {"failed_pages": missing, "reasons": {str(p): "进程中断，等待局部重试" for p in missing}}
+            reasons = {int(page): reason for page, reason in (error or {}).get("reasons", {}).items()}
+            if isinstance(cards, list):
+                missing = set(range(1, len(cards) + 1)) - {asset["page_no"] for asset in assets}
+                for page in missing:
+                    reasons.setdefault(page, "进程中断，等待局部重试")
+            error = _page_error(reasons)
         return {
-            "product_id": product_id,
-            "package_version_id": product_id,
+            "id": row["id"],
             "source_version_id": row["source_version_id"],
             "status": status,
             "version_no": row["version_no"],
-            "title": plan["title"],
-            "caption": plan["caption"],
-            "tags": plan["tags"],
-            "cards": plan["cards"],
+            "title": plan.get("title"),
+            "caption": plan.get("caption"),
+            "tags": plan.get("tags"),
+            "cards": cards,
             "plan": plan,
             "image_ids": [asset["id"] for asset in assets],
             "images": assets,

@@ -8,6 +8,7 @@ import pytest
 from app.config import Settings
 from app.core import prompts
 from app.core.channels.xiaohongshu.planning import local_plan
+from app.core.channels.xiaohongshu.production import plan_xhs
 from app.core.errors import DomainError
 from app.infrastructure.models import LocalLLM, build_llm
 from conftest import TEST_BRIEF, drain_worker
@@ -75,8 +76,8 @@ async def test_text_flow_with_deepseek(runtime, client, monkeypatch):
         assert set(topics) == {"候选题0", "候选题1", "候选题2"}
         topic = topics["候选题0"]
         payload = {"action": "select", "batch_id": batch["id"], "topic_id": topic["id"]}
-        await runtime.services.reviews.submit(project_id, state["pending_action"]["id"], "select", payload,
-                                               "operator", runtime.services.topics.validator("select", payload))
+        await runtime.services.reviews.submit(project_id, state["pending_action"]["id"], payload,
+                                               "operator", runtime.services.topics.validate_decision)
         await drain_worker(runtime)
         state = await runtime.services.projects.get(project_id)
         draft = await runtime.services.manuscripts.get(state["latest_manuscript"]["id"])
@@ -86,8 +87,8 @@ async def test_text_flow_with_deepseek(runtime, client, monkeypatch):
         assert "approve" in state["allowed_actions"]
         payload = {"action": "revise", "draft_version_id": draft["id"], "source_set_id": draft["source_set_id"],
                    "feedback": "精简正文"}
-        await runtime.services.reviews.submit(project_id, state["pending_action"]["id"], "revise", payload,
-                                               "operator", runtime.services.evidence.validator("revise", payload))
+        await runtime.services.reviews.submit(project_id, state["pending_action"]["id"], payload,
+                                               "operator", runtime.services.evidence.validate_decision)
         await drain_worker(runtime)
         state = await runtime.services.projects.get(project_id)
         revised = await runtime.services.manuscripts.get(state["latest_manuscript"]["id"])
@@ -98,7 +99,7 @@ async def test_text_flow_with_deepseek(runtime, client, monkeypatch):
         assert len(requests) == 3 and requests[-1]["feedback"] == "精简正文"
         assert requests[-1]["parent"]["body"] == draft["body"]
         assert "check_result" not in requests[-1]["parent"]
-        plan = await model.plan_xhs(TEST_BRIEF, draft)
+        plan = await plan_xhs(model, TEST_BRIEF, draft)
         assert plan["planning_source"] == "deepseek"
         assert len(requests) == 4
         assert tasks[-1] == prompts.PLAN_XHS
@@ -115,7 +116,7 @@ def make_deepseek_model():
 async def test_deepseek_repairs_invalid_card_plan_once(monkeypatch):
     model = make_deepseek_model()
     manuscript = {"title": "猫咪出行", "body": "# 猫咪出行\n\n## 准备\n\n带上软垫。\n\n## 途中\n\n保持平稳。", "claims": []}
-    valid = await LocalLLM().plan_xhs({"species": "猫"}, manuscript)
+    valid = local_plan({"species": "猫"}, manuscript)
     invalid = {**valid, "cards": [*valid["cards"]]}
     invalid["cards"][1] = {**invalid["cards"][1], "source_excerpt": "不在稿件中的句子"}
     calls = []
@@ -124,11 +125,12 @@ async def test_deepseek_repairs_invalid_card_plan_once(monkeypatch):
         calls.append((task, payload))
         return invalid if len(calls) == 1 else valid
 
-    monkeypatch.setattr(model, "_generate_json", generate)
-    result = await model.plan_xhs({"species": "猫"}, manuscript)
+    monkeypatch.setattr(model, "generate_json", generate)
     try:
+        result = await plan_xhs(model, {"species": "猫"}, manuscript)
         assert len(calls) == 2
         assert calls[0][0] == prompts.PLAN_XHS
+        assert calls[1][0] == prompts.REPAIR_XHS
         assert calls[1][1]["failed_pages"] == [2]
         assert "source_excerpt" in calls[1][1]["failure_reasons"]["2"][0]
         assert result["planning_source"] == "deepseek_repaired"
@@ -145,16 +147,16 @@ async def test_deepseek_explains_invalid_caption_and_tags(monkeypatch, field, va
     model = make_deepseek_model()
     brief = {"species": "猫"}
     manuscript = {"title": "猫咪出行", "body": "准备软垫。保持平稳。检查箱门。", "claims": []}
-    valid = await LocalLLM().plan_xhs(brief, manuscript)
+    valid = local_plan(brief, manuscript)
     requests = []
 
     async def generate(task, payload):
         requests.append(payload)
         return {**valid, field: value} if len(requests) == 1 else valid
 
-    monkeypatch.setattr(model, "_generate_json", generate)
+    monkeypatch.setattr(model, "generate_json", generate)
     try:
-        result = await model.plan_xhs(brief, manuscript)
+        result = await plan_xhs(model, brief, manuscript)
         assert result["planning_source"] == "deepseek_repaired"
         assert requests[1]["failed_pages"] == [1]
         assert reason in requests[1]["failure_reasons"]["1"][0]
@@ -173,10 +175,10 @@ async def test_deepseek_falls_back_after_one_failed_repair(monkeypatch):
         calls.append(task)
         return invalid
 
-    monkeypatch.setattr(model, "_generate_json", generate)
-    result = await model.plan_xhs({"species": "猫"}, manuscript)
+    monkeypatch.setattr(model, "generate_json", generate)
     try:
-        assert len(calls) == 2
+        result = await plan_xhs(model, {"species": "猫"}, manuscript)
+        assert calls == [prompts.PLAN_XHS, prompts.REPAIR_XHS]
         assert result["planning_source"] == "local_fallback"
         assert 5 <= len(result["cards"]) <= 6
     finally:

@@ -12,6 +12,9 @@ async def test_http_to_postgres_worker_graph_and_manual_exports(client, runtime)
     await drain_worker(runtime)
     state = await progress(client, project_id)
     assert state["pending_action"]["type"] == "topic_selection"
+    checkpoint = await runtime.graph.aget_state(runtime.runner.config(state["thread_id"]))
+    assert "task_id" not in checkpoint.values["pending_action"]
+    assert "batch_id" not in checkpoint.values["topic_batch"]
 
     await select_first_topic(client, runtime, project_id)
     state = await progress(client, project_id)
@@ -47,6 +50,10 @@ async def test_http_to_postgres_worker_graph_and_manual_exports(client, runtime)
     release_id = state["latest_release"]["id"]
     preview = (await client.get(f"/api/v1/releases/{release_id}/preview")).json()
     assert preview["source_version_id"] == second_draft["id"]
+    assert preview["xhs"]["id"] == preview["xhs_product_id"]
+    assert preview["wechat"]["id"] == preview["wechat_product_id"]
+    assert {"product_id", "package_version_id"}.isdisjoint(preview["xhs"])
+    assert {"product_id", "document_version_id"}.isdisjoint(preview["wechat"])
     assert preview["xhs"]["source_version_id"] == preview["wechat"]["source_version_id"] == second_draft["id"]
     assert 5 <= len(preview["xhs"]["images"]) <= 6
     assert "出门前的准备清单" in preview["wechat"]["article_html"]

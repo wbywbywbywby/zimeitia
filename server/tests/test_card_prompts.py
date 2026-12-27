@@ -1,6 +1,7 @@
 """离线验证画面简报、负空间、版式和素材元数据。"""
 
 import io
+from copy import deepcopy
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -8,7 +9,9 @@ import pytest
 from PIL import Image
 
 from app.config import Settings
-from app.core.channels.xiaohongshu.production import CardBatch
+from app.core.channels.xiaohongshu.planning import local_plan
+from app.core.channels.xiaohongshu.production import prepare_cards, render_options
+from app.infrastructure.models import LocalLLM
 from app.infrastructure.rendering import CardRenderer, RenderError
 from app.infrastructure.rendering.prompts import build_image_prompt
 
@@ -30,17 +33,50 @@ def make_card(kind):
 
 
 @pytest.mark.parametrize("override, expected", [("黑猫，戴红色项圈", "黑猫，戴红色项圈"), (None, CHARACTER)])
-async def test_project_appearance_overrides_brand_only_for_this_batch(override, expected):
+def test_project_appearance_overrides_brand_only_for_this_batch(override, expected):
     brand = {"pet_appearances": {"猫": CHARACTER}}
-    card = make_card("cover")
-    batch = CardBatch(
-        plan={"cards": [card]}, errors={}, reusable={}, brand=brand,
-        brief={"species": "猫", "pet_appearance": override}, medical=False, evidence_count=0,
-    )
-    renderer = SimpleNamespace(render_card=AsyncMock(return_value=(b"", {})))
-    await batch.render(renderer, card)
-    assert renderer.render_card.call_args.kwargs["character"] == expected
+    options = render_options({"species": "猫", "pet_appearance": override}, brand, {}, {}, 1)
+    assert options["character"] == expected
     assert brand["pet_appearances"]["猫"] == CHARACTER
+
+
+@pytest.mark.parametrize(
+    ("version", "extra_page", "layout_error", "reused_pages"),
+    [
+        ("draft", False, False, {1, 3, 4, 5}),
+        ("another-version", False, False, set()),
+        ("draft", True, False, set()),
+        ("draft", False, True, {1, 3, 4, 5}),
+    ],
+)
+async def test_replanning_reuses_only_images_for_kept_cards(monkeypatch, version, extra_page, layout_error, reused_pages):
+    brief = {"species": "猫"}
+    manuscript = {"title": "宠物出门", "body": "准备航空箱。保持平稳。注意通风。"}
+    plan = local_plan(brief, manuscript)
+    fresh = deepcopy(plan)
+    fresh["cards"][1]["text"] = "出发前再确认箱门是否固定。"
+    if extra_page:
+        fresh["cards"].insert(-1, {**fresh["cards"][2], "page": 5})
+        fresh["cards"][-1]["page"] = 6
+    previous = {
+        "source_version_id": "draft", "plan": plan,
+        "images": [{"page_no": page, "status": "ready", "metadata": {}} for page in range(1, 6)],
+    }
+    if layout_error:
+        previous["error"] = {"reasons": {"2": RenderError.BODY_OVERFLOW}}
+    else:
+        # 旧版曾为文案校验失败的页面保留图片，重试时不能拿它配新文案。
+        plan["cards"][1]["source_excerpt"] = "不在原稿中的文案"
+    llm = LocalLLM()
+    planner = AsyncMock(return_value=fresh)
+    monkeypatch.setattr("app.core.channels.xiaohongshu.production.plan_xhs", planner)
+    plan_after, errors, reusable = await prepare_cards(llm, brief, manuscript, version, previous)
+    planner.assert_awaited_once_with(llm, brief, manuscript)
+    assert not errors
+    assert set(reusable) == reused_pages
+    assert plan_after["cards"][1] == fresh["cards"][1]
+    for page in reused_pages:
+        assert plan_after["cards"][page - 1] == plan["cards"][page - 1]
 
 
 def test_prompt_uses_only_visual_brief_and_fixed_appearance():

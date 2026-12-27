@@ -109,6 +109,7 @@ async def test_medical_claims_block_approval_until_verified_evidence(client, run
     preview = (await client.get(f"/api/v1/releases/{state['latest_release']['id']}/preview")).json()
     xhs_text = " ".join(card["text"] for card in preview["xhs"]["cards"])
     assert "不能替代专业兽医诊疗" in xhs_text
+    assert "不能替代专业兽医诊疗" in preview["wechat"]["article_html"]
 
 
 async def test_single_page_failure_keeps_successful_pages_and_wechat(client, runtime):
@@ -126,6 +127,14 @@ async def test_single_page_failure_keeps_successful_pages_and_wechat(client, run
     assert xhs_row["status"] == "failed"
     assert xhs_row["error"]["failed_pages"] == [2]
 
+    # 旧版快照包含派生状态，公众号成品使用 product_id。回滚后只重试失败页。
+    await runtime.db.execute(
+        "UPDATE workflow_stages SET state = state || jsonb_build_object("
+        "'generation_status', 'partial_ready', 'wechat_result', "
+        "((state->'wechat_result') - 'id') || jsonb_build_object('product_id', state->'wechat_result'->'id')) "
+        "WHERE project_id = %s AND stage = 'preview'",
+        (project_id,),
+    )
     response = await client.post(f"/api/v1/projects/{project_id}/rollback", json={
         "thread_id": state["thread_id"], "stage": "preview",
     })
@@ -134,6 +143,9 @@ async def test_single_page_failure_keeps_successful_pages_and_wechat(client, run
     restored = await progress(client, project_id)
     assert restored["pending_action"]["type"] == "generation_retry"
     assert restored["pending_action"]["id"] != state["pending_action"]["id"]
+    checkpoint = await runtime.graph.aget_state(runtime.runner.config(restored["thread_id"]))
+    assert "generation_status" not in checkpoint.values
+    assert checkpoint.values["wechat_result"]["product_id"] == wechat_row["id"]
     state = restored
     runtime.services.xhs.renderer.fail_pages = set()
     retry_task = state["pending_action"]
@@ -151,6 +163,40 @@ async def test_single_page_failure_keeps_successful_pages_and_wechat(client, run
     preview = (await client.get(f"/api/v1/releases/{state['latest_release']['id']}/preview")).json()
     assert 5 <= len(preview["xhs"]["images"]) <= 6
     assert all(image["status"] == "ready" for image in preview["xhs"]["images"])
+
+
+async def test_wechat_failure_retries_only_wechat(client, runtime, monkeypatch):
+    project_id = await create_project(client)
+    await drain_worker(runtime)
+    await select_first_topic(client, runtime, project_id)
+    storage = runtime.services.wechat.storage
+    with monkeypatch.context() as patch:
+        def fail_write(path, text):
+            raise OSError("测试公众号文件写入失败")
+
+        patch.setattr(storage, "write_text", fail_write)
+        await approve_current(client, runtime, project_id)
+
+    state = await progress(client, project_id)
+    task = state["pending_action"]
+    assert task["type"] == "generation_retry"
+    assert task["payload"]["xhs_ready"] and not task["payload"]["wechat_ready"]
+    outputs_url = f"/api/v1/projects/{project_id}/outputs"
+    outputs = (await client.get(outputs_url)).json()["items"]
+    assert next(item["error"] for item in outputs if item["channel"] == "wechat") == {
+        "message": "测试公众号文件写入失败",
+    }
+    retry = await client.post(
+        f"/api/v1/projects/{project_id}/retries/{task['id']}/decision",
+        json={"action": "retry", "approved_version_id": task["target_id"]},
+    )
+    assert retry.status_code == 202, retry.text
+    await drain_worker(runtime)
+    state = await progress(client, project_id)
+    assert state["pending_action"]["type"] == "release_preview"
+    products = (await client.get(outputs_url)).json()["items"]
+    assert [p for p in products if p["channel"] == "xhs"] == [p for p in outputs if p["channel"] == "xhs"]
+    assert [p["status"] for p in products if p["channel"] == "wechat"] == ["failed", "ready"]
 
 
 async def test_auto_publish_with_test_adapter_and_receipts(client, runtime):
@@ -265,9 +311,14 @@ async def test_projects_are_isolated_and_regenerate_works(client, runtime):
     assert cross.status_code == 404
 
     task = first_state["pending_action"]
+    endpoint = f"/api/v1/projects/{first}/topics/{task['id']}/decision"
+    invalid = await client.post(
+        endpoint, json={"action": "select", "batch_id": task["target_id"], "topic_id": "topic_fake"},
+    )
+    assert invalid.status_code == 409
+    assert invalid.json()["error"]["code"] == "topic_not_in_batch"
     response = await client.post(
-        f"/api/v1/projects/{first}/topics/{task['id']}/decision",
-        json={"action": "regenerate", "batch_id": task["target_id"]},
+        endpoint, json={"action": "regenerate", "batch_id": task["target_id"]},
     )
     assert response.status_code == 202, response.text
     await drain_worker(runtime)

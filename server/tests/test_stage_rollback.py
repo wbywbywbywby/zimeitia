@@ -1,4 +1,4 @@
-from conftest import create_project, drain_worker, progress, reach_preview
+from conftest import create_project, drain_worker, progress, reach_preview, select_first_topic
 
 
 async def test_rollback_five_stages(client, runtime):
@@ -15,6 +15,8 @@ async def test_rollback_five_stages(client, runtime):
     await drain_worker(runtime)
     state = await progress(client, project_id)
     assert set(state["rollback_stages"]) == {"brief", "topics", "draft", "preview", "publications"}
+    stages = await runtime.db.fetch_all("SELECT records FROM workflow_stages WHERE project_id = %s", (project_id,))
+    assert all(entry["records"] == {} for entry in stages)
     assert (await client.post(f"{base}/rollback", json={
         "thread_id": state["thread_id"], "stage": "write_draft",
     })).status_code == 422
@@ -65,3 +67,27 @@ async def test_rollback_five_stages(client, runtime):
     state = await progress(client, project_id)
     assert state["brief"] == brief
     assert state["pending_action"]["type"] == "topic_selection"
+
+
+async def test_rollback_after_interrupted_supplement_restores_review(client, runtime):
+    project_id = await create_project(client, requirements="疫苗接种间隔")
+    await drain_worker(runtime)
+    await select_first_topic(client, runtime, project_id)
+    before = await progress(client, project_id)
+    draft = before["latest_manuscript"]
+    # 补证已入库，但下一次核查尚未完成。回退时应保留原稿和原资料集。
+    new_set = await runtime.services.evidence.supplement(
+        project_id, draft["id"], draft["source_set_id"],
+        [{"claim_id": "claim-3", "source": {"title": "待核验资料"}, "scope": "猫", "locator": "第一段"}],
+    )
+    response = await client.post(f"/api/v1/projects/{project_id}/rollback", json={
+        "thread_id": before["thread_id"], "stage": "draft",
+    })
+    assert response.status_code == 200, response.text
+    await drain_worker(runtime)
+    after = await progress(client, project_id)
+    assert after["latest_manuscript"] == draft
+    assert after["pending_action"]["id"] != before["pending_action"]["id"]
+    assert after["allowed_actions"] == before["allowed_actions"]
+    assert not await runtime.db.fetch_one("SELECT 1 FROM source_sets WHERE id = %s", (new_set,))
+    assert not await runtime.db.fetch_one("SELECT 1 FROM claim_evidence WHERE source_set_id = %s", (new_set,))

@@ -5,27 +5,13 @@
 运营提交选择时，按待办目标核对批次和题目。
 """
 
+from collections import defaultdict
 from typing import Any
 
 from app.core.errors import require
 from app.core.ids import new_id
 from app.core.services.reviews import ReviewService
 from app.infrastructure.models import LLM
-
-
-def selected_topic_id(action, payload, task):
-    require(task["type"] == "topic_selection" and payload.get("batch_id") == task["target_id"],
-            "stale_topic_batch", "批次已更换，请刷新后重试")
-    if action == "select":
-        topic_id = payload.get("topic_id")
-        require(bool(topic_id), "topic_required", "选择选题时必须提供 topic_id", status_code=422)
-        return topic_id
-    return None
-
-
-def require_topic(topic):
-    require(topic is not None, "topic_not_in_batch", "所选题目不属于当前批次")
-    return topic
 
 
 class TopicService:
@@ -57,7 +43,7 @@ class TopicService:
             "SELECT t.title FROM topics t JOIN topic_batches b ON b.id = t.batch_id JOIN projects p ON p.id = b.project_id WHERE p.brand_id = (SELECT brand_id FROM projects WHERE id = %s) ORDER BY t.created_at", (project_id,)
         )
         count = await self.db.fetch_one("SELECT COUNT(*) AS count FROM topic_batches WHERE project_id = %s", (project_id,))
-        batch_no = int(count["count"]) + 1
+        batch_no = count["count"] + 1
         generated = await self.llm.generate_topics(brief, [r["title"] for r in previous_rows], batch_no)
         require(len(generated) >= 2, "topic_generation_failed", "模型未生成足够的候选选题", status_code=502)
         batch_id = new_id("batch")
@@ -73,40 +59,45 @@ class TopicService:
                     "INSERT INTO topics(id, batch_id, title, angle, reason) VALUES (%s, %s, %s, %s, %s)",
                     (topic_id, batch_id, topic["title"], topic["angle"], topic["reason"]),
                 )
-            batch = {"id": batch_id, "batch_id": batch_id, "batch_no": batch_no, "topics": topics}
+            batch = {"id": batch_id, "batch_no": batch_no, "topics": topics}
             pending = await self.reviews.create_task(project_id, "topic_selection", batch_id, ["select", "regenerate"], {"batch_id": batch_id}, conn=conn)
         return {"topic_batch": batch, "selected_topic_id": None, "pending_action": pending}
 
     async def get_topic(self, topic_id: str, batch_id: str) -> dict[str, Any]:
         """读取选题详情。"""
         row = await self.db.fetch_one("SELECT * FROM topics WHERE id = %s AND batch_id = %s", (topic_id, batch_id))
-        return require_topic(row)
+        require(row is not None, "topic_not_in_batch", "所选题目不属于当前批次")
+        return row
 
     async def list_batches(self, project_id: str) -> list[dict[str, Any]]:
         """按创建时间列出项目选题批次。"""
         batches = await self.db.fetch_all("SELECT * FROM topic_batches WHERE project_id = %s ORDER BY batch_no", (project_id,))
-        result = []
-        for batch in batches:
-            topics = await self.db.fetch_all("SELECT * FROM topics WHERE batch_id = %s ORDER BY created_at, id", (batch["id"],))
-            result.append({**batch, "topics": topics})
-        return result
+        if not batches:
+            return []
+        topics = await self.db.fetch_all(
+            "SELECT * FROM topics WHERE batch_id = ANY(%s) ORDER BY created_at, id",
+            ([batch["id"] for batch in batches],),
+        )
+        by_batch = defaultdict(list)
+        for topic in topics:
+            by_batch[topic["batch_id"]].append(topic)
+        return [{**batch, "topics": by_batch[batch["id"]]} for batch in batches]
 
-    def validator(self, action: str, payload: dict[str, Any]):
+    async def validate_decision(self, conn, task, payload: dict[str, Any]) -> None:
         """
-        构造选题决定的校验函数。
+        在待办事务内核对批次，确认选择的题目属于当前批次。
 
         Args:
-            action: 本次操作的名称。
+            conn: 登记决定所用的事务连接。
+            task: 当前待办记录。
             payload: 本次操作提交的字段。
-
-        Returns:
-            在待办事务内核对批次和题目的异步函数。
         """
-        async def validate(conn, task):
-            """确认选择的选题确实属于当前待办批次。"""
-            topic_id = selected_topic_id(action, payload, task)
-            if topic_id:
-                cursor = await conn.execute("SELECT id FROM topics WHERE id = %s AND batch_id = %s", (topic_id, task["target_id"]))
-                require_topic(await cursor.fetchone())
-            return payload
-        return validate
+        require(task["type"] == "topic_selection" and payload["batch_id"] == task["target_id"],
+                "stale_topic_batch", "批次已更换，请刷新后重试")
+        if payload["action"] == "select":
+            topic_id = payload.get("topic_id")
+            require(bool(topic_id), "topic_required", "选择选题时必须提供 topic_id", status_code=422)
+            cursor = await conn.execute(
+                "SELECT 1 FROM topics WHERE id = %s AND batch_id = %s", (topic_id, task["target_id"])
+            )
+            require(await cursor.fetchone() is not None, "topic_not_in_batch", "所选题目不属于当前批次")

@@ -5,7 +5,6 @@
 两条路径都会重新经过 verify_draft。
 """
 
-from app.core.errors import require
 from app.core.services.container import Services
 from app.core.state import AgentState
 
@@ -51,6 +50,5 @@ async def update_sources(state: AgentState, services: Services):
         新资料集编号，旧核查结果、人工决定和待办清空。
     """
     decision = state["review_decision"]
-    require(decision["action"] == "supplement", "invalid_review_decision", "补证节点收到无效决定")
     source_set_id = await services.evidence.supplement(state["project_id"], state["draft_version_id"], state["source_set_id"], decision["sources"])
     return {"source_set_id": source_set_id, "check_result": None, "review_decision": None, "pending_action": None}

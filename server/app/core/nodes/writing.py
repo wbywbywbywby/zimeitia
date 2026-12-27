@@ -46,6 +46,6 @@ async def revise_draft(state: AgentState, services: Services):
         # 修订稿需要重新核查和批准。旧版成品及发布确认不能直接用于新稿。
         "draft_version_id": manuscript["id"], "check_result": None, "review_decision": None,
         "approved_version_id": None, "xhs_result": None, "wechat_result": None,
-        "generation_status": None, "release_id": None, "publish_plan": None,
+        "release_id": None, "publish_plan": None,
         "publish_confirmation": None,
     }

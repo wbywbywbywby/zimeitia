@@ -9,8 +9,8 @@ from fastapi import APIRouter, Depends
 
 from app.api.dependencies import current_operator, get_services
 from app.api.schemas.requests import DecisionAccepted, DraftDecision, ReleaseDecision, RetryDecision, TopicDecision
-from app.core.errors import require
 from app.core.services.container import Services
+from app.core.services.reviews import validate_retry_decision
 
 
 router = APIRouter(prefix="/projects/{project_id}", tags=["人工决定"], dependencies=[Depends(current_operator)])
@@ -31,8 +31,7 @@ async def topic_decision(project_id: str, task_id: str, data: TopicDecision, ope
     Returns:
         决定编号、恢复任务编号及是否重复提交。
     """
-    payload = data.model_dump()
-    return await services.reviews.submit(project_id, task_id, data.action, payload, operator_id, services.topics.validator(data.action, payload))
+    return await services.reviews.submit(project_id, task_id, data.model_dump(), operator_id, services.topics.validate_decision)
 
 
 @router.post("/drafts/{task_id}/decision", response_model=DecisionAccepted, status_code=202, summary="批准、退回或补充当前稿件证据")
@@ -50,8 +49,7 @@ async def draft_decision(project_id: str, task_id: str, data: DraftDecision, ope
     Returns:
         已接收的决定及恢复任务信息。
     """
-    payload = data.model_dump()
-    return await services.reviews.submit(project_id, task_id, data.action, payload, operator_id, services.evidence.validator(data.action, payload))
+    return await services.reviews.submit(project_id, task_id, data.model_dump(), operator_id, services.evidence.validate_decision)
 
 
 @router.post("/retries/{task_id}/decision", response_model=DecisionAccepted, status_code=202, summary="仅重试失败的渠道或图片页")
@@ -69,12 +67,7 @@ async def retry_decision(project_id: str, task_id: str, data: RetryDecision, ope
     Returns:
         已接收的决定及恢复任务信息。
     """
-    payload = data.model_dump()
-    async def validate(conn, task):
-        """按待办类型检查决定内容是否有效。"""
-        require(payload["approved_version_id"] == task["target_id"], "stale_generation_retry", "重试目标版本已变化")
-        return payload
-    return await services.reviews.submit(project_id, task_id, data.action, payload, operator_id, validate)
+    return await services.reviews.submit(project_id, task_id, data.model_dump(), operator_id, validate_retry_decision)
 
 
 @router.post("/releases/{task_id}/decision", response_model=DecisionAccepted, status_code=202, summary="预览后选择手动导出或明确确认自动发布")
@@ -92,5 +85,4 @@ async def release_decision(project_id: str, task_id: str, data: ReleaseDecision,
     Returns:
         已接收的决定及恢复任务信息。
     """
-    payload = data.model_dump()
-    return await services.reviews.submit(project_id, task_id, data.action, payload, operator_id, services.publishing.validator(data.action, payload))
+    return await services.reviews.submit(project_id, task_id, data.model_dump(), operator_id, services.publishing.validate_decision)

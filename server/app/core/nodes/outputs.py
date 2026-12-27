@@ -9,7 +9,7 @@ from langgraph.types import interrupt
 
 from app.core.errors import require
 from app.core.services.container import Services
-from app.core.state import AgentState
+from app.core.state import AgentState, channel_ready
 
 
 async def build_xhs(state: AgentState, services: Services):
@@ -23,8 +23,10 @@ async def build_xhs(state: AgentState, services: Services):
     Returns:
         xhs_result，包括图片、配套文案、来源版本和失败页等信息。
     """
+    # 只有同一已审版本的旧图片可以复用，制作服务会核对来源版本。
     result = await services.xhs.build(
-        state["project_id"], await services.projects.get_brand_id(state["project_id"]), state["brief"], state["approved_version_id"], state["check_result"]
+        state["project_id"], state["brief"], state["approved_version_id"], state["check_result"],
+        previous=state.get("xhs_result"),
     )
     return {"xhs_result": result}
 
@@ -41,7 +43,7 @@ async def build_wechat(state: AgentState, services: Services):
         wechat_result，包括文章文件、摘要、来源版本和制作状态。
     """
     result = await services.wechat.build(
-        state["project_id"], await services.projects.get_brand_id(state["project_id"]), state["brief"], state["approved_version_id"], state["check_result"]
+        state["project_id"], state["brief"], state["approved_version_id"], state["check_result"],
     )
     return {"wechat_result": result}
 
@@ -55,22 +57,21 @@ async def collect_outputs(state: AgentState, services: Services):
         services: 运行环境提供的业务服务集合。
 
     Returns:
-        生成状态 generation_status。全部就绪时清空待办，否则附带重试待办。
+        全部就绪时清空待办，否则附带重试待办。
     """
-    xhs = state.get("xhs_result")
-    wechat = state.get("wechat_result")
-    xhs_ready = bool(xhs and xhs["status"] == "ready" and xhs["source_version_id"] == state["approved_version_id"])
-    wechat_ready = bool(wechat and wechat["status"] == "ready" and wechat["source_version_id"] == state["approved_version_id"])
+    xhs_ready = channel_ready(state, "xhs_result")
+    wechat_ready = channel_ready(state, "wechat_result")
     # 只有两种渠道都来自当前已审版本，才能进入发布预览。
-    status = "all_ready" if xhs_ready and wechat_ready else "partial_ready" if xhs_ready or wechat_ready else "none_ready"
-    if status == "all_ready":
-        return {"generation_status": status, "pending_action": None}
+    if xhs_ready and wechat_ready:
+        return {"pending_action": None}
     # 把失败页和两个渠道的就绪情况交给运营查看，重试目标绑定当前已审版本。
-    pending = await services.reviews.create_task(
-        state["project_id"], "generation_retry", state["approved_version_id"], ["retry"],
-        {"xhs_failed_pages": (xhs or {}).get("failed_pages", []), "xhs_ready": xhs_ready, "wechat_ready": wechat_ready},
-    )
-    return {"generation_status": status, "pending_action": pending}
+    async with services.db.transaction() as conn:
+        pending = await services.reviews.create_task(
+            state["project_id"], "generation_retry", state["approved_version_id"], ["retry"],
+            {"xhs_failed_pages": (state.get("xhs_result") or {}).get("failed_pages", []),
+             "xhs_ready": xhs_ready, "wechat_ready": wechat_ready}, conn=conn,
+        )
+    return {"pending_action": pending}
 
 
 async def await_retry(state: AgentState, services: Services):
@@ -84,8 +85,9 @@ async def await_retry(state: AgentState, services: Services):
     Returns:
         清空当前重试待办，下一步由 repair_outputs 处理失败项。
     """
-    decision = interrupt({"review_task_id": state["pending_action"]["id"], "type": "generation_retry", "generation_status": state["generation_status"]})
-    require(decision["action"] == "retry" and decision["review_task_id"] == state["pending_action"]["id"], "invalid_retry", "重试决定无效")
+    pending = state["pending_action"]
+    decision = interrupt({"review_task_id": pending["id"], "type": "generation_retry"})
+    require(decision.get("review_task_id") == pending["id"], "stale_review_task", "重试待办已变化")
     return {"pending_action": None}
 
 
@@ -100,19 +102,9 @@ async def repair_outputs(state: AgentState, services: Services):
     Returns:
         需要替换的渠道结果。已通过的渠道保留在原状态中。
     """
+    # 已成功的成品保留不动，只补做失败或版本不一致的渠道。
     updates = {}
-    brand_id = await services.projects.get_brand_id(state["project_id"])
-    xhs = state.get("xhs_result")
-    wechat = state.get("wechat_result")
-    if not xhs or xhs["status"] != "ready" or xhs["source_version_id"] != state["approved_version_id"]:
-        # 已成功的成品保留不动，只补做失败或版本不一致的渠道。
-        # 只有同一已审版本的旧图片可以复用，避免新稿混入旧版卡片。
-        previous = xhs if xhs and xhs.get("source_version_id") == state["approved_version_id"] else None
-        updates["xhs_result"] = await services.xhs.build(
-            state["project_id"], brand_id, state["brief"], state["approved_version_id"], state["check_result"], previous=previous
-        )
-    if not wechat or wechat["status"] != "ready" or wechat["source_version_id"] != state["approved_version_id"]:
-        updates["wechat_result"] = await services.wechat.build(
-            state["project_id"], brand_id, state["brief"], state["approved_version_id"], state["check_result"]
-        )
+    for result_key, build in (("xhs_result", build_xhs), ("wechat_result", build_wechat)):
+        if not channel_ready(state, result_key):
+            updates.update(await build(state, services))
     return updates

@@ -3,12 +3,14 @@
 import asyncio
 import io
 import json
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
 from PIL import Image
 
 from app.config import Settings
+from app.core.channels.xiaohongshu import production
 from app.infrastructure.models.image import QwenImage
 from conftest import TEST_BRIEF
 
@@ -39,6 +41,8 @@ async def test_qwen_image_retry(runtime, monkeypatch):
             await asyncio.wait_for(second_started.wait(), timeout=5)
         elif len(prompts) == 2:
             second_started.set()
+            await asyncio.sleep(0)
+            assert len(prompts) == 2, "第三张图必须等到有空位再发起"
             return httpx.Response(503, json={"code": "ServiceUnavailable", "request_id": "gen-2"})
         return httpx.Response(200, json={"data": [{"url": "https://images.example.org/card.png"}]})
 
@@ -56,8 +60,10 @@ async def test_qwen_image_retry(runtime, monkeypatch):
             }
 
         monkeypatch.setattr(service.llm, "write_draft", write_draft)
+        plan_xhs = AsyncMock(wraps=production.plan_xhs)
+        monkeypatch.setattr(production, "plan_xhs", plan_xhs)
         draft = await service.manuscripts.write(project_id, TEST_BRIEF, {"title": "宠物出门"}, source_set)
-        args = (project_id, project["brand_id"], TEST_BRIEF, draft["id"], {"draft_version_id": draft["id"], "passed": True})
+        args = (project_id, TEST_BRIEF, draft["id"], {"draft_version_id": draft["id"], "passed": True})
         result = await service.build(*args)
         assert result["status"] == "failed"
         assert result["failed_pages"] == [2]
@@ -67,6 +73,8 @@ async def test_qwen_image_retry(runtime, monkeypatch):
         assert "航空箱" in prompts[1] and "准备航空箱。" not in prompts[1]
         retried = await service.build(*args, previous=result)
         assert retried["status"] == "ready"
+        assert retried["plan"] == result["plan"]
+        plan_xhs.assert_awaited_once()
         assert len(prompts) == 6 and prompts[-1] == prompts[1]
         for asset in retried["images"]:
             assert asset["metadata"]["image_model"] == "qwen-image-3.0"

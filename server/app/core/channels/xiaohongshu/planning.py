@@ -3,7 +3,7 @@
 import re
 from typing import Any
 
-from app.core.clinical import DISCLAIMER, HEALTH_TOPIC, is_clinical
+from app.core.clinical import DISCLAIMER, HEALTH_TOPIC, is_clinical, strip_generic_advice
 from app.core.errors import require
 
 
@@ -24,6 +24,20 @@ def needs_health_notice(manuscript: dict[str, Any], brief: dict[str, Any] | None
         return True
     subject = f"{manuscript.get('title', '')} {(brief or {}).get('requirements', '')}"
     return bool(HEALTH_TOPIC.search(subject))
+
+
+def normalize_plan(plan: dict, manuscript: dict, brief: dict) -> dict:
+    """普通养宠内容去掉多余的就医提示，缺失字段交给计划校验处理。"""
+    cards = plan.get("cards")
+    if not isinstance(cards, list) or needs_health_notice(manuscript, brief):
+        return plan
+    for item in [plan, *cards]:
+        if not isinstance(item, dict):
+            continue
+        for field in ("title", "caption", "text"):
+            if isinstance(item.get(field), str):
+                item[field] = strip_generic_advice(item[field])
+    return plan
 
 
 def _visual_error(card: dict[str, Any]) -> str | None:
@@ -54,7 +68,7 @@ def _visual_error(card: dict[str, Any]) -> str | None:
 def plan_failure_reasons(
     plan: dict[str, Any], manuscript: dict[str, Any], brief: dict[str, Any] | None = None
 ) -> dict[int, list[str]]:
-    """按页返回修复原因。页数或顺序错误时整组重排，避免错配旧页。"""
+    """按页返回修复原因，局部重试可直接使用失败页码。页数或顺序错误时整组重排，避免错配旧页。"""
     cards = plan.get("cards")
     if not isinstance(cards, list) or not cards:
         return {1: ["缺少卡片，必须提供5或6页"]}
@@ -104,11 +118,6 @@ def plan_failure_reasons(
         if BOUNDARY not in text or not WHEN_TO_SEEK_CARE.search(text):
             reasons.setdefault(last, []).append("健康内容必须保留兽医诊疗边界和明确何时就医提示")
     return reasons
-
-
-def validate_plan(plan: dict[str, Any], manuscript: dict[str, Any], brief: dict[str, Any] | None = None) -> set[int]:
-    """局部重试只需要失败页码。"""
-    return set(plan_failure_reasons(plan, manuscript, brief))
 
 
 # 离线模式把原文中的物件和动作映射为可画的场景，优先选用具体道具。

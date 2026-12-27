@@ -13,6 +13,7 @@ from fastapi.responses import FileResponse
 from app.api.dependencies import current_operator, get_runtime, get_services
 from app.api.schemas.requests import BackfillInput, ReplanInput
 from app.bootstrap import Runtime
+from app.core.services import automatic, manual
 from app.core.services.container import Services
 
 
@@ -59,7 +60,7 @@ async def export(publication_id: str, operator_id: str = Depends(current_operato
     Returns:
         ZIP 文件信息、下载地址及是否重复导出。
     """
-    result = await services.publishing.export(publication_id, operator_id)
+    result = await manual.export(services.publishing, publication_id, operator_id)
     result["download_url"] = f"/api/v1/assets/{result['asset']['id']}/download"
     return result
 
@@ -78,19 +79,19 @@ async def backfill(publication_id: str, data: BackfillInput, operator_id: str = 
     Returns:
         更新后的渠道发布记录。
     """
-    return await services.publishing.backfill(publication_id, data.url, operator_id)
+    return await manual.backfill(services.publishing, publication_id, data.url, operator_id)
 
 
 @router.post("/publications/{publication_id}/retry", status_code=202, summary="仅重试明确失败且平台未受理的渠道", response_model=responses.Queued)
 async def retry_publication(publication_id: str, services: Services = Depends(get_services)):
     """重新排队执行明确失败的自动发布。"""
-    return await services.publishing.retry_publication(publication_id)
+    return await automatic.retry_publication(services.publishing, publication_id)
 
 
 @router.post("/publications/{publication_id}/receipt", summary="核对平台回执；不会重新发送内容", response_model=responses.Publication)
 async def receipt(publication_id: str, services: Services = Depends(get_services)):
     """向平台查询发布回执。"""
-    return await services.publishing.refresh_receipt(publication_id)
+    return await automatic.refresh_receipt(services.publishing, publication_id)
 
 
 @router.post("/projects/{project_id}/releases/{release_id}/replan", status_code=202, summary="内容或账号变化后作废旧确认并重新预览", response_model=responses.Queued)

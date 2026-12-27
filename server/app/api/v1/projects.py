@@ -100,15 +100,7 @@ async def sources(project_id: str, source_set_id: str | None = None, services: S
     Returns:
         指定资料集或最新稿件使用的资料集。没有可用资料集时返回 404。
     """
-    if not source_set_id:
-        row = (await services.projects.get(project_id))["latest_manuscript"]
-        if not row:
-            raise DomainError("source_set_not_found", "尚未创建资料集", status_code=404)
-        source_set_id = row["source_set_id"]
-    source_set = await services.evidence.list_sources(source_set_id)
-    if source_set["project_id"] != project_id:
-        raise DomainError("source_set_not_found", "资料集不属于当前任务", status_code=404)
-    return source_set
+    return await services.evidence.list_sources(project_id, source_set_id)
 
 
 @router.get("/projects/{project_id}/reviews", summary="查询人工操作历史", response_model=responses.Items[responses.Review])

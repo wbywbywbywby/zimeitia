@@ -16,7 +16,7 @@ async def review_draft(state: AgentState, services: Services):
     """
     暂停工作流，等待运营审核当前稿件。
 
-    中断时提供待办编号、稿件版本和核查结果。恢复时检查决定是否仍对应这份稿件。
+    中断时提供待办编号、稿件版本和核查结果。恢复时只核对待办编号。
 
     Args:
         state: 包含当前待办、稿件版本及核查结果的工作流状态。
@@ -30,7 +30,7 @@ async def review_draft(state: AgentState, services: Services):
         "review_task_id": state["pending_action"]["id"], "type": "draft_review",
         "draft_version_id": state["draft_version_id"], "check_result": state["check_result"],
     })
-    require(decision.get("review_task_id") == state["pending_action"]["id"] and decision.get("draft_version_id") == state["draft_version_id"], "stale_approval", "审核决定不属于当前稿件")
+    require(decision.get("review_task_id") == state["pending_action"]["id"], "stale_review_task", "审稿待办已变化")
     return {"review_decision": decision, "pending_action": None}
 
 
@@ -47,6 +47,6 @@ async def approve_version(state: AgentState, services: Services):
     """
     # 先保存批准结果，再把版本编号交给并行的两个渠道。
     await services.manuscripts.approve(
-        state["project_id"], state["draft_version_id"], state["source_set_id"], state["check_result"], state["review_decision"]
+        state["project_id"], state["draft_version_id"], state["source_set_id"], state["review_decision"]["decision_id"]
     )
     return {"approved_version_id": state["draft_version_id"], "review_decision": None}

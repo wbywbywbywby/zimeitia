@@ -100,8 +100,8 @@ flowchart TD
 **自动发布**
 
 1. 运营预览并确认后，按成品组合、目标渠道和账号分别登记任务。
-2. 执行前再次核对授权、账号和成品版本。
-3. 内容或账号变化时撤销尚未执行的旧计划，清空旧确认，重新展示预览。已发出的内容保留原回执。
+2. 发布计划通过 `release_id` 关联两份成品，确认记录通过 `plan_id` 关联计划。数据库禁止原地修改计划的发布目标和成品组合。执行前核对计划和确认是否有效，以及渠道、账号和授权是否匹配。
+3. 内容或账号变化时撤销尚未执行的旧计划，标记旧确认失效，重新展示预览。已发出的内容保留原回执。
 
 **遇到以下情况时如何处理**
 
@@ -115,7 +115,7 @@ flowchart TD
 
 ## 工作流节点
 
-下面按执行顺序列出同一张 LangGraph 图中的 17 个节点。每张表先列出节点读取的数据，再列出执行后的变更和去向。字段含义见[状态字段](#状态字段)。
+下面按执行顺序列出同一张 LangGraph 图中的 16 个节点。每张表先列出节点读取的数据，再列出执行后的变更和去向。字段含义见[状态字段](#状态字段)。
 
 所有节点都可读取 `project_id`，各表只列本节点直接使用的其他字段。接入层校验身份和参数，核心层审核服务核对待办及目标版本，再由执行器把有效决定传给等待节点。
 
@@ -179,13 +179,13 @@ flowchart TD
 | --- | --- | --- | --- |
 | 小红书 `build_xhs` | `brief`、`approved_version_id`、`check_result` | 只写 `xhs_result` | 提炼要点、制图、核对原文，返回渠道结果 |
 | 公众号 `build_wechat` | `brief`、`approved_version_id`、`check_result` | 只写 `wechat_result` | 保留正文和依据，完成排版，返回渠道结果 |
-| 汇总 `collect_outputs` | `approved_version_id`、`xhs_result`、`wechat_result` | `generation_status`、失败时的 `pending_action` | 核对来源，汇总生成状态。两份均合格才进入成品预览，失败时先登记重试待办 |
-| 等待重试 `await_retry` | `pending_action`、`generation_status`、重试请求 | 清空待办 | 人工确认重试后再执行修复 |
+| 汇总 `collect_outputs` | `approved_version_id`、`xhs_result`、`wechat_result` | 失败时的 `pending_action` | 核对来源，汇总生成状态。两份均合格才进入成品预览，失败时先登记重试待办 |
+| 等待重试 `await_retry` | `pending_action`、重试请求 | 清空待办 | 人工确认重试后再执行修复 |
 | 修复失败项 `repair_outputs` | `approved_version_id`、`brief`、`check_result`、两个渠道结果 | 只替换失败渠道的结果 | 复用对应渠道服务，修复后返回汇总 |
 
 **并行写入**
 
-两条分支读取同一已审版本，分别更新独立的顶层字段。只允许汇总节点写整体生成状态。使用一条以两分支为共同起点的[汇合边](https://reference.langchain.com/python/langgraph/graph/state/StateGraph/add_edge)，等待两者完成。当前字段采用替换规则，无需为历史列表增加合并逻辑。
+两条分支读取同一已审版本，分别更新独立的顶层字段。汇总节点根据两个渠道的结果判断是否需要重试。使用一条以两分支为共同起点的[汇合边](https://reference.langchain.com/python/langgraph/graph/state/StateGraph/add_edge)，等待两者完成。当前字段采用替换规则，无需为历史列表增加合并逻辑。
 
 **局部失败**
 
@@ -195,21 +195,18 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-    U[准备两份成品预览] --> N{等待运营决定}
-    N -->|选择手动导出| V[登记发布记录与对应任务]
-    N -->|预览两份成品并确认自动发布| V
-    V -->|手动| O[导出素材]
+    U[准备两份成品预览] --> N{等待运营决定并登记发布}
+    N -->|手动| O[导出素材]
     O --> S[运营在各平台自行发布并回填链接]
-    V -->|自动| P[Worker 复核版本与授权后调用平台接口]
+    N -->|自动| P[Worker 复核版本与授权后调用平台接口]
     S --> R[逐渠道跟踪发布结果]
     P --> R
 ```
 
 | 节点 | 主要读取 | 写入或清空 | 行为 |
 | --- | --- | --- | --- |
-| 准备预览 `prepare_preview` | `generation_status`、`approved_version_id`、`xhs_result`、`wechat_result` | `release_id`、`pending_action` | 将两份成品的确切版本组成一组，创建预览待办 |
-| 等待发布决定 `review_release` | `pending_action`、`release_id`、运营决定 | `publish_plan`、`publish_confirmation`，清空待办 | 通过中断等待运营操作。自动发布须确认预览过这两份成品，并明确所选账号与渠道 |
-| 登记发布 `register_publications` | `release_id`、`publish_plan`、`publish_confirmation` | 无状态更新 | 复核计划及成品有效性，按渠道登记发布记录和必要的执行任务，结束本次图执行 |
+| 准备预览 `prepare_preview` | `approved_version_id`、`xhs_result`、`wechat_result` | `release_id`、`pending_action` | 将两份成品的确切版本组成一组，创建预览待办 |
+| 确认并登记发布 `review_release` | `pending_action`、`release_id`、运营决定 | `publish_plan`、`publish_confirmation`，清空待办 | 等待运营确认后，在同一事务中保存计划、确认记录、回退快照及各渠道的发布记录和任务 |
 
 图在登记发布后结束。手动导出和回填由 FastAPI 调用发布服务处理。自动发布由 Worker 调用同一服务，再通过 L4 的平台适配器提交并查询结果。图结束后，工作台仍可按项目查询发布记录并筛选当前成品组合，无需为每次平台回执重跑编辑图。
 
@@ -241,7 +238,7 @@ flowchart TD
 | 两个渠道完成 | `xhs_result` 指向 5 张图，`wechat_result` 指向一篇长文，二者来源均为 V2 | 汇总后形成成品组合 R1，等待运营预览 |
 | 运营预览并确认自动发布 | `publish_confirmation` 绑定 R1 与选定账号 | 登记发布任务，按渠道分别跟踪结果 |
 
-### 16 个字段按用途查阅
+### 15 个字段按用途查阅
 
 ID 使用字符串，结构化对象均可序列化。启动时传入任务 ID 与创作要求，其他字段初始为空。后续节点省略某字段会保留其旧值，需要失效时必须显式清空。
 
@@ -271,7 +268,6 @@ ID 使用字符串，结构化对象均可序列化。启动时传入任务 ID �
 | --- | --- | --- |
 | `xhs_result` | 小红书结果对象，含来源版本 ID、状态、有序图片 ID 列表、图文包版本 ID、失败页及原因 | 记录 5～6 张摘要图和配套文案 |
 | `wechat_result` | 公众号结果对象，含来源版本 ID、状态、排版稿版本 ID、失败原因 | 记录公众号完整文章 |
-| `generation_status` | 枚举，全部就绪、部分就绪、均未就绪 | 两个渠道汇合后计算，仅表示生成结果 |
 
 **成品组合、发布计划与确认**
 
@@ -385,6 +381,7 @@ zimeitiai/
 │   │       ├── jobs/                     基于 PostgreSQL 的任务领取、超时和重试
 │   │       ├── models/
 │   │       │   ├── llm.py                文本模型 API 适配器
+│   │       │   ├── local.py              离线选题和写稿模板
 │   │       │   └── image.py              图像生成模型适配器
 │   │       ├── rendering/                字体、模板与图片渲染
 │   │       ├── storage/                  素材和成品文件读写

@@ -73,3 +73,8 @@ async def test_worker_releases_workflow_thread_lock(client, runtime, monkeypatch
 
     row = await runtime.db.fetch_one("SELECT status FROM jobs WHERE id = %s", (job["id"],))
     assert row["status"] == status
+    if outcome == "cancelled":
+        await runtime.db.execute("UPDATE jobs SET locked_at = now() - interval '1 hour' WHERE id = %s", (job["id"],))
+        recovered = await runtime.jobs.claim()
+        assert recovered["id"] == job["id"] and recovered["attempts"] == job["attempts"] + 1
+        assert not await runtime.jobs.complete(job)

@@ -8,11 +8,8 @@ AgentState 工作流状态定义。
 from typing import Any, Literal, TypedDict
 
 
-GenerationStatus = Literal["all_ready", "partial_ready", "none_ready"]
-
-
 class AgentState(TypedDict, total=False):
-    """所有工作流节点共用的 16 个字段，像一张在步骤之间传递的工作表。"""
+    """所有工作流节点共用的 15 个字段，像一张在步骤之间传递的工作表。"""
 
     # 创作要求和选题。换一批时清空已选题目，等待新批次。
     project_id: str
@@ -28,10 +25,9 @@ class AgentState(TypedDict, total=False):
     review_decision: dict[str, Any] | None
     # 只有批准节点可以设置已审稿件版本，两个渠道都从这个版本读取正文。
     approved_version_id: str | None
-    # 并行分支分别更新自己的结果，汇总节点统一计算生成状态。
+    # 并行分支分别更新自己的结果，汇总节点根据两份成品决定下一步。
     xhs_result: dict[str, Any] | None
     wechat_result: dict[str, Any] | None
-    generation_status: GenerationStatus | None
     # 预览组合、发布计划和确认记录。
     release_id: str | None
     publish_plan: dict[str, Any] | None
@@ -47,23 +43,11 @@ def initial_state(project_id: str, brief: dict[str, Any]) -> AgentState:
         brief: 创作要求，包含物种、受众、写作要求等信息。
 
     Returns:
-        包含 16 个字段的状态字典，尚未生成的内容为空。
+        只写入项目编号和创作要求，其余字段由对应节点产生。
     """
-    return AgentState(
-        project_id=project_id,
-        brief=brief,
-        topic_batch=None,
-        selected_topic_id=None,
-        source_set_id=None,
-        draft_version_id=None,
-        check_result=None,
-        pending_action=None,
-        review_decision=None,
-        approved_version_id=None,
-        xhs_result=None,
-        wechat_result=None,
-        generation_status=None,
-        release_id=None,
-        publish_plan=None,
-        publish_confirmation=None,
-    )
+    return AgentState(project_id=project_id, brief=brief)
+
+
+def channel_ready(state: AgentState, result_key: Literal["xhs_result", "wechat_result"]) -> bool:
+    result = state.get(result_key)
+    return bool(result and result["status"] == "ready" and result["source_version_id"] == state["approved_version_id"])

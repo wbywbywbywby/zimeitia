@@ -19,6 +19,11 @@ from app.infrastructure.rendering.prompts import build_image_prompt
 
 
 class RenderError(Exception):
+    TITLE_TOO_LONG = "标题过长，需重新提炼"
+    TITLE_OVERLAP = "标题与插画区域重叠"
+    BODY_OVERFLOW = "正文溢出，需重新提炼"
+    COPY_ERRORS = {TITLE_TOO_LONG, TITLE_OVERLAP, BODY_OVERFLOW}
+
     def __init__(self, page: int, message: str) -> None:
         """
         记录渲染失败的页码和原因，供渠道服务定位失败页。
@@ -195,7 +200,7 @@ class CardRenderer:
                         title_lines = parts
                         break
         if len(title_lines) > typography["max_title_lines"]:
-            raise RenderError(page, "标题过长，需重新提炼")
+            raise RenderError(page, RenderError.TITLE_TOO_LONG)
         y = layout["cover_y"] if cover else layout["title_y"]
         if not has_art:
             y += height // 5 if cover else height // 10
@@ -217,7 +222,7 @@ class CardRenderer:
             if has_art:
                 text_width = art_left - margin - 30
                 if y >= art_top:
-                    raise RenderError(page, "标题与插画区域重叠")
+                    raise RenderError(page, RenderError.TITLE_OVERLAP)
 
         # 同一页先按模板字号排版，必要时逐步缩小。保留每项独立换行。
         for body_size in range(body_size, typography["min_body"] - 1, -typography["body_step"]):
@@ -229,7 +234,7 @@ class CardRenderer:
             if y + body_height <= body_limit:
                 break
         else:
-            raise RenderError(page, "正文溢出，需重新提炼")
+            raise RenderError(page, RenderError.BODY_OVERFLOW)
         if not has_art:
             padding = 28
             draw.rounded_rectangle((margin - padding, y - padding, width - margin + padding,

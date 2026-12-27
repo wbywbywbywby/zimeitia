@@ -10,6 +10,16 @@ from psycopg.types.json import Jsonb
 
 from app.core.errors import DomainError, require
 from app.core.ids import new_id
+from app.infrastructure.jobs.queue import enqueue
+
+
+async def set_progress(conn, project_id, stage, project_status, workflow_status) -> None:
+    """同时更新项目步骤与工作流进度。"""
+    await conn.execute(
+        "WITH run AS (UPDATE workflow_runs SET status = %s, updated_at = now() WHERE project_id = %s RETURNING project_id) "
+        "UPDATE projects SET status = %s, current_stage = %s, updated_at = now() WHERE id = (SELECT project_id FROM run)",
+        (workflow_status, project_id, project_status, stage),
+    )
 
 
 class ProjectService:
@@ -81,7 +91,7 @@ class ProjectService:
         async with self.db.transaction() as conn:
             # 项目、工作流检查点和第一条后台任务放进同一个事务，避免只创建一半。
             if not new_brand:
-                existing = await conn.execute("SELECT id, config FROM brands WHERE id = %s", (brand_id,))
+                existing = await conn.execute("SELECT config FROM brands WHERE id = %s", (brand_id,))
                 existing_brand = await existing.fetchone()
                 if not existing_brand:
                     raise DomainError("brand_not_found", "品牌不存在", status_code=404)
@@ -105,15 +115,8 @@ class ProjectService:
         return {"brand_id": brand_id, "project_id": project_id, "thread_id": thread_id, "job_id": job_id, "status": "queued"}
 
     async def enqueue_start(self, conn, project_id, thread_id, state=None):
-        job_id = new_id("job")
-        payload = {"action": "start"}
-        if state:
-            payload["state"] = state
-        await conn.execute(
-            "INSERT INTO jobs(id, project_id, thread_id, job_type, payload, dedupe_key) VALUES (%s, %s, %s, 'workflow', %s, %s)",
-            (job_id, project_id, thread_id, Jsonb(payload), f"workflow:{project_id}"),
-        )
-        return job_id
+        payload = {"action": "start", "state": state} if state else {"action": "start"}
+        return await enqueue(conn, project_id, "workflow", payload, f"workflow:{project_id}", thread_id=thread_id)
 
     async def edit_brief(self, project_id, thread_id, brief):
         async with self.db.transaction() as conn:
@@ -129,17 +132,6 @@ class ProjectService:
             )
             job_id = await self.enqueue_start(conn, project_id, thread_id)
         return {"job_id": job_id, "status": "queued"}
-
-    async def mark_stage(self, project_id: str, stage: str, status: str = "running") -> None:
-        """更新项目当前执行到的步骤。"""
-        await self.db.execute(
-            "UPDATE projects SET status = %s, current_stage = %s, updated_at = now() WHERE id = %s",
-            (status, stage, project_id),
-        )
-        await self.db.execute(
-            "UPDATE workflow_runs SET status = %s, updated_at = now() WHERE project_id = %s",
-            (status, project_id),
-        )
 
     async def get(self, project_id: str) -> dict[str, Any]:
         """
@@ -187,21 +179,12 @@ class ProjectService:
         """读取指定后台任务的状态。"""
         return await self.db.fetch_one("SELECT * FROM jobs WHERE id = %s", (job_id,))
 
-    async def get_brand_id(self, project_id: str) -> str:
-        """读取项目所属品牌编号。"""
-        row = await self.db.fetch_one("SELECT brand_id FROM projects WHERE id = %s", (project_id,))
-        return row["brand_id"]
-
     async def list_accounts(self, project_id: str, channel: str | None = None) -> list[dict[str, Any]]:
         """列出品牌的平台账号。"""
-        if channel:
-            return await self.db.fetch_all(
-                "SELECT a.* FROM channel_accounts a JOIN projects p ON p.brand_id = a.brand_id WHERE p.id = %s AND a.channel = %s ORDER BY a.channel",
-                (project_id, channel),
-            )
         return await self.db.fetch_all(
-            "SELECT a.* FROM channel_accounts a JOIN projects p ON p.brand_id = a.brand_id WHERE p.id = %s ORDER BY a.channel",
-            (project_id,),
+            "SELECT a.* FROM channel_accounts a JOIN projects p ON p.brand_id = a.brand_id "
+            "WHERE p.id = %s AND (%s::text IS NULL OR a.channel = %s) ORDER BY a.channel",
+            (project_id, channel, channel),
         )
 
     async def list_products(self, project_id: str):
