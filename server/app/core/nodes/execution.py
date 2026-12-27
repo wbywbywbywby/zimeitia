@@ -11,13 +11,13 @@ from app.core.state import AgentState
 from app.core.usage import token_counts
 
 
-async def run_node(state: AgentState, *, name, function, services, stage, waiting):
+async def run_node(state: AgentState, *, name, function, services, snapshot):
     """执行一个工作流步骤并记录当前进度。"""
-    if stage and state.get("pending_action"):
-        await save_stage(services.db, stage, state)
     # 等待节点的上游已将项目标记为等待人工决定。此时写入 running 会覆盖待办状态。
-    if not waiting:
+    if not snapshot:
         await set_progress(services.db, state["project_id"], name, "running", "running")
+    elif state.get("pending_action"):
+        await save_stage(services.db, snapshot, state)
     counts = []
     context = token_counts.set(counts)
     started = perf_counter()

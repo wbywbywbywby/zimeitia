@@ -115,7 +115,22 @@ flowchart TD
 
 ## 工作流节点
 
-下面按执行顺序列出同一张 LangGraph 图中的 16 个节点。每张表先列出节点读取的数据，再列出执行后的变更和去向。字段含义见[状态字段](#状态字段)。
+原来的单图按业务阶段拆成四个子图。`server/app/core/graph.py` 在 `STAGE_NODES` 中按阶段登记 16 个业务节点。`build_graph` 把四个编译后的子图接入主图，子图内部处理循环、并行和人工暂停。四个子图共用 `AgentState`，由主图绑定 PostgreSQL 检查点。
+
+![主图与四个子图的执行流程](Graph流程设计.png)
+
+[可编辑的 Graph 流程图](Graph流程设计.drawio) · [工作流定义](../server/app/core/graph.py) · [执行器](../server/app/core/runner.py)
+
+| 子图 | 节点数 | 人工暂停点 | 退出条件 |
+| --- | --- | --- | --- |
+| `topic_graph` | 2 | `choose_topic` 选题 | 运营选定题目 |
+| `writing_graph` | 7 | `review_draft` 审稿 | 审稿通过并锁定稿件版本 |
+| `outputs_graph` | 5 | `await_retry` 确认重试 | 两份成品均来自当前已审版本且制作完成 |
+| `release_graph` | 2 | `review_release` 确认发布 | 确认发布方案并登记发布记录 |
+
+新任务从 `topic_graph` 开始。一个子图结束后，主图将更新后的状态交给下一个子图。回滚和重新预览的入口见[人工操作如何暂停和恢复](#人工操作如何暂停和恢复)。
+
+下面按执行顺序列出 16 个业务节点。每张表先列出节点读取的数据，再列出执行后的变更和去向。字段含义见[状态字段](#状态字段)。
 
 所有节点都可读取 `project_id`，各表只列本节点直接使用的其他字段。接入层校验身份和参数，核心层审核服务核对待办及目标版本，再由执行器把有效决定传给等待节点。
 
@@ -123,11 +138,15 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-    A[生成候选选题] --> B{等待人工选择}
-    B -->|换一批| A
-    B -->|选定| C[整理资料]
-    C --> D[生成初稿]
-    D --> E[核查文案与依据]
+    subgraph topic_graph[选题]
+        A[生成候选选题] --> B{等待人工选择}
+        B -->|换一批| A
+    end
+    subgraph writing_graph[写稿]
+        C[整理资料] --> D[生成初稿]
+        D --> E[核查文案与依据]
+    end
+    B -->|选定后交给主图| C
 ```
 
 | 节点 | 主要读取 | 写入或清空 | 路由规则 |
@@ -154,12 +173,12 @@ flowchart TD
 | 核查 `verify_draft` | `brief`、`draft_version_id`、`source_set_id` | `check_result`、新的 `pending_action` | 核查受阻时只允许补证或退回，核查通过后才允许批准 |
 | 等待审核 `review_draft` | `pending_action`、`draft_version_id`、`check_result`、人工意见 | `review_decision`，清空待办 | 分别进入更新资料、改稿或定稿 |
 | 更新资料 `update_sources` | `source_set_id`、`review_decision` | 替换 `source_set_id`，清空旧核查和决定 | 正文不变，按新资料重新核查 |
-| 改稿 `revise_draft` | `brief`、`draft_version_id`、`source_set_id`、`check_result`、`review_decision` | 更新 `draft_version_id`，清空旧核查和决定 | 新版重新核查 |
-| 定稿 `approve_version` | `draft_version_id`、`source_set_id`、`check_result`、`review_decision` | `approved_version_id` | 验证核查和人工批准都属于当前版本，且资料集未变，再并行启动两条分支 |
+| 改稿 `revise_draft` | `brief`、`topic_batch`、`selected_topic_id`、`draft_version_id`、`source_set_id`、`review_decision` | 更新 `draft_version_id`，清空旧核查、决定、批准、成品和发布信息 | 新版重新核查 |
+| 定稿 `approve_version` | `draft_version_id`、`source_set_id`、`review_decision` | `approved_version_id`，清空审核决定 | 服务核对当前版本的核查和批准记录，锁定版本后退出写稿子图 |
 
 **定稿后重开**
 
-若在已审版本上继续修改，创建新的修订流程并记录父版本。新流程继承创作要求、选题和资料引用，重新核查和审核，不沿用旧批准与渠道结果。旧成品仍可追溯，迟到的任务只能更新其绑定版本。
+在允许回滚的阶段，运营可以回到审稿并选择退回改稿。修订稿记录父版本，沿用创作要求、选题和资料引用，再次经过核查与审核。
 
 ### 双渠道并行制作与重试
 
@@ -177,15 +196,15 @@ flowchart TD
 
 | 节点 | 主要读取 | 写入或清空 | 路由规则 |
 | --- | --- | --- | --- |
-| 小红书 `build_xhs` | `brief`、`approved_version_id`、`check_result` | 只写 `xhs_result` | 提炼要点、制图、核对原文，返回渠道结果 |
+| 小红书 `build_xhs` | `brief`、`approved_version_id`、`check_result`、已有 `xhs_result` | 只写 `xhs_result` | 提炼要点、制图、核对原文，复用同一版本的成功页 |
 | 公众号 `build_wechat` | `brief`、`approved_version_id`、`check_result` | 只写 `wechat_result` | 保留正文和依据，完成排版，返回渠道结果 |
-| 汇总 `collect_outputs` | `approved_version_id`、`xhs_result`、`wechat_result` | 失败时的 `pending_action` | 核对来源，汇总生成状态。两份均合格才进入成品预览，失败时先登记重试待办 |
+| 汇总 `collect_outputs` | `approved_version_id`、`xhs_result`、`wechat_result` | 建立或清空 `pending_action` | 两份均就绪且来源版本一致时退出子图，否则登记重试待办 |
 | 等待重试 `await_retry` | `pending_action`、重试请求 | 清空待办 | 人工确认重试后再执行修复 |
 | 修复失败项 `repair_outputs` | `approved_version_id`、`brief`、`check_result`、两个渠道结果 | 只替换失败渠道的结果 | 复用对应渠道服务，修复后返回汇总 |
 
 **并行写入**
 
-两条分支读取同一已审版本，分别更新独立的顶层字段。汇总节点根据两个渠道的结果判断是否需要重试。使用一条以两分支为共同起点的[汇合边](https://reference.langchain.com/python/langgraph/graph/state/StateGraph/add_edge)，等待两者完成。当前字段采用替换规则，无需为历史列表增加合并逻辑。
+正常制作时，`outputs_graph` 在同一步并行启动 `build_xhs` 和 `build_wechat`。两条分支分别写入 `xhs_result` 和 `wechat_result`，各有一条边指向 `collect_outputs`。两条分支完成后，下一步只执行一次汇总。旧任务恢复时可以单独执行尚未完成的分支，再进入同一汇总节点。
 
 **局部失败**
 
@@ -208,7 +227,7 @@ flowchart TD
 | 准备预览 `prepare_preview` | `approved_version_id`、`xhs_result`、`wechat_result` | `release_id`、`pending_action` | 将两份成品的确切版本组成一组，创建预览待办 |
 | 确认并登记发布 `review_release` | `pending_action`、`release_id`、运营决定 | `publish_plan`、`publish_confirmation`，清空待办 | 等待运营确认后，在同一事务中保存计划、确认记录、回退快照及各渠道的发布记录和任务 |
 
-图在登记发布后结束。手动导出和回填由 FastAPI 调用发布服务处理。自动发布由 Worker 调用同一服务，再通过 L4 的平台适配器提交并查询结果。图结束后，工作台仍可按项目查询发布记录并筛选当前成品组合，无需为每次平台回执重跑编辑图。
+`review_release` 在确认后调用 `confirm_and_register`，同一事务内保存发布计划、确认记录、回滚快照和发布记录。自动方式同时登记发布任务。发布子图和主图在登记完成后结束。手动导出和回填由 FastAPI 处理，自动发布与回执查询由 Worker 执行。
 
 ### 人工操作如何暂停和恢复
 
@@ -218,13 +237,30 @@ flowchart TD
 
 **重复提交**
 
-一个待办只接受一次有效决定。同一线程的恢复操作串行执行，重试前核对当前中断与待办是否匹配。审核意见和业务记录按待办 ID 去重。清空图中的决定不删除审核历史。
+一个待办只接受一次有效决定。同一线程的恢复操作串行执行。执行器通过 `aget_state(config, subgraphs=True)` 读取暂停子图的最新状态。如果决定已入队而检查点还没记录中断，执行器先继续运行到下一次暂停。两种路径都核对当前待办编号，只向主图提交匹配的决定。旧决定遇到新待办时直接返回当前状态。
+
+**回滚与重新预览**
+
+回滚会创建新线程，按阶段快照恢复数据。快照中有待办时，系统重新创建待办，主图按类型选择子图，子图直接进入对应的等待节点。等待节点由 `run_node` 保存阶段快照，普通节点更新运行进度。
+
+| 入口 | 子图 | 首个节点 |
+| --- | --- | --- |
+| 回到选题 | `topic_graph` | `choose_topic`，复用候选批次 |
+| 回到审稿 | `writing_graph` | `review_draft`，复用稿件和核查结果 |
+| 回到制作重试 | `outputs_graph` | `await_retry`，保留已完成的成品 |
+| 回到发布预览 | `release_graph` | `review_release`，等待重新确认 |
+| 成品变化后重新预览 | `release_graph` | `prepare_preview`，清空旧确认并创建新预览待办 |
+| 回到手动导出 | `release_graph` | `review_release`，按已确认的计划重新登记 |
+
+**旧版检查点**
+
+旧版单图的检查点记录具体节点。主图没有待执行节点时，执行器读取旧检查点中的分支和汇合标记，定位对应子图。双渠道制作中断时，先合并已完成分支的结果，再执行剩余分支。两边都完成时直接汇总。旧版 `register_publications` 入口对应当前的 `review_release`，使用已有发布计划完成登记。
 
 ## 状态字段
 
 ### 一个任务如何传递数据
 
-在 `server/app/core/state.py` 统一定义 `AgentState`，建议采用 Python 的 `TypedDict` 描述字段。整张图使用同一份字段约定，节点读取所需字段，只返回自己负责的变更。LangGraph 把变更合并后传给后续节点。详见 [Graph API 的状态和更新规则](https://docs.langchain.com/oss/python/langgraph/graph-api)。
+在 `server/app/core/state.py` 中，`AgentState` 是包含 15 个字段的 `TypedDict`。主图和四个子图采用同一份字段约定，业务节点只返回自己负责的变更。LangGraph 把变更合并后传给后续节点。详见 [Graph API 的状态和更新规则](https://docs.langchain.com/oss/python/langgraph/graph-api)。
 
 沿用开头的航空箱选题。T2 代表运营选中的题目，V1 和 V2 分别是初稿和修订稿，R1 是两份成品的组合。
 
@@ -310,7 +346,7 @@ flowchart TD
     API -->|登记任务、提交决定、查询结果| SVC["L3 业务服务"]
     SVC -->|读写任务、待办和稿件| DB[("L4 本地 PostgreSQL")]
     RUN["L3 工作流执行器"] -->|领取任务| DB
-    RUN -->|启动或恢复| GRAPH["L3 LangGraph 节点与 AgentState"]
+    RUN -->|启动或恢复| GRAPH["L3 LangGraph 主图与四个子图"]
     GRAPH -->|调用业务能力| SVC
     GRAPH -->|保存与恢复检查点| DB
     SVC -->|调用适配器| IO["L4 模型、渲染、文件与平台接口"]
@@ -353,7 +389,7 @@ zimeitiai/
 │   │   │   └── websocket.py              可选的进度与流式输出
 │   │   ├── core/                         L3 核心编排层
 │   │   │   ├── state.py                  全图统一的 AgentState 定义
-│   │   │   ├── graph.py                  注册节点、条件边、并行分支和汇合
+│   │   │   ├── graph.py                  编译四个子图，注册主图入口和阶段顺序
 │   │   │   ├── runner.py                 按线程启动、暂停后恢复和故障恢复
 │   │   │   ├── nodes/
 │   │   │   │   ├── topics.py             生成候选、等待选题
@@ -393,6 +429,18 @@ zimeitiai/
 ```
 
 ## 设计验收
+
+**四子图改造的验证结果**
+
+最终版本在独立 PostgreSQL 测试库 `zimeitiai_test` 上运行全量后端测试，**131 项全部通过**，耗时 237.48 秒。测试使用本地模型和测试发布器，未向真实平台发布。运行方式见[服务端测试与验收](../server/README.md#测试与验收)。
+
+| 检查 | 结果 |
+| --- | --- |
+| 编译主图并检查子图节点 | 四个子图分别包含 2、7、5、2 个节点 |
+| 全量后端测试 | 覆盖选题换批、补证与改稿、重启恢复、阶段回滚、局部重试、发布确认和重复提交 |
+| 额外模拟旧版双渠道检查点 | 两边均未完成时执行两次制作，只有公众号未完成时只执行公众号制作，两边都完成时直接汇总 |
+
+**业务验收场景**
 
 1. 同时创建两篇稿件，选题、审核意见和产物互相隔离。换批后，旧批次选择被拒绝。
 2. 连续退回两次形成三版。关闭页面并重启服务后仍可继续当前审核，旧审批无法批准新版。

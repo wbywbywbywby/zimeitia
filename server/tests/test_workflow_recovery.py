@@ -1,3 +1,4 @@
+from functools import partial
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -17,7 +18,7 @@ async def test_preview_connection_error_does_not_interrupt_workflow():
         return {"title": "已生成"}
 
     graph = AsyncMock()
-    graph.aget_state.return_value = SimpleNamespace(values={})
+    graph.aget_state.return_value = SimpleNamespace(values={}, tasks=())
     graph.ainvoke.side_effect = generate
     db = AsyncMock()
     db.execute.side_effect = OperationalError("预览连接暂时中断")
@@ -26,8 +27,8 @@ async def test_preview_connection_error_does_not_interrupt_workflow():
     assert stream_preview.get() is None
 
 
-async def test_resume_checkpoint_with_legacy_publication_ids(client, runtime, monkeypatch):
-    from app.core import graph
+async def test_resume_checkpoint_with_legacy_publication_ids(client, runtime):
+    from langgraph.graph import START, StateGraph
     from conftest import progress, select_first_topic, TEST_BRIEF
 
     class LegacyState(AgentState, total=False):
@@ -38,11 +39,14 @@ async def test_resume_checkpoint_with_legacy_publication_ids(client, runtime, mo
     job = await runtime.jobs.claim(job_type="workflow")
     assert job["payload"] == {"action": "start"}
     config = runtime.runner.config(project["thread_id"])
-    with monkeypatch.context() as patch:
-        patch.setattr(graph, "AgentState", LegacyState)
-        legacy = graph.build_graph(runtime.services, runtime.graph.checkpointer)
-        await legacy.ainvoke({**initial_state(project_id, TEST_BRIEF), "publication_ids": {}}, config)
-        assert "publication_ids" in (await legacy.aget_state(config)).values
+    builder = StateGraph(LegacyState)
+    builder.add_node("propose_topics", partial(topics.propose_topics, services=runtime.services))
+    builder.add_node("choose_topic", partial(topics.choose_topic, services=runtime.services))
+    builder.add_edge(START, "propose_topics")
+    builder.add_edge("propose_topics", "choose_topic")
+    legacy = builder.compile(checkpointer=runtime.graph.checkpointer)
+    await legacy.ainvoke({**initial_state(project_id, TEST_BRIEF), "publication_ids": {}}, config)
+    assert (await legacy.aget_state(config)).next == ("choose_topic",)
 
     assert await runtime.jobs.complete(job)
     await select_first_topic(client, runtime, project_id)
@@ -124,6 +128,7 @@ async def test_resume_checkpoint_with_full_publish_objects(client, runtime):
     builder.add_edge("review_release", "register_publications")
     legacy = builder.compile(checkpointer=runtime.graph.checkpointer)
     await legacy.aupdate_state(config, {
+        "release_id": release["id"],
         "publish_plan": plan, "publish_confirmation": confirmation, "pending_action": None,
     }, as_node="review_release")
     assert (await legacy.aget_state(config)).next == ("register_publications",)
@@ -151,7 +156,7 @@ async def test_old_retry_preserves_new_interrupt():
     graph = AsyncMock()
     graph.aget_state.return_value = SimpleNamespace(
         values={"pending_action": {"id": "new"}}, next=("review_draft",),
-        tasks=(SimpleNamespace(interrupts=("waiting",)),),
+        tasks=(SimpleNamespace(interrupts=("waiting",), state=None),),
     )
     runner = WorkflowRunner(graph, AsyncMock())
     await runner.resume("project", "thread", {"review_task_id": "old"})
@@ -189,10 +194,10 @@ async def test_decision_resumes_checkpoint_saved_before_interrupt(client, runtim
     await drain_worker(runtime)
     project = await runtime.services.projects.get(project_id)
     config = runtime.runner.config(project["thread_id"])
-    interrupted = await runtime.graph.aget_state(config)
+    interrupted = await runtime.runner.get_state(config)
     assert any(task.interrupts for task in interrupted.tasks)
     before_interrupt = await runtime.graph.aupdate_state(
-        config, {"pending_action": interrupted.values["pending_action"]}, as_node="propose_topics",
+        interrupted.config, {"pending_action": interrupted.values["pending_action"]}, as_node="propose_topics",
     )
     checkpoint = await runtime.graph.aget_state(before_interrupt)
     assert checkpoint.next == ("choose_topic",)
@@ -206,6 +211,7 @@ async def test_decision_resumes_checkpoint_saved_before_interrupt(client, runtim
 @pytest.mark.parametrize("paused", [False, True])
 async def test_restarted_preview_recovers_prepared_checkpoint(paused):
     graph = AsyncMock()
+    graph.ainvoke.return_value = {}
     ready = {"status": "ready", "source_version_id": "approved"}
     values = {
         "release_id": "release", "publish_plan": {"status": "reopen_preview"},
@@ -213,7 +219,7 @@ async def test_restarted_preview_recovers_prepared_checkpoint(paused):
     }
     graph.aget_state.return_value = SimpleNamespace(
         values=values, next=("review_release" if paused else "prepare_preview",),
-        tasks=(SimpleNamespace(interrupts=("waiting",) if paused else ()),),
+        tasks=(SimpleNamespace(interrupts=("waiting",) if paused else (), state=None),),
     )
     runner = WorkflowRunner(graph, AsyncMock())
 
@@ -352,7 +358,8 @@ async def test_older_workflow_failure_preserves_next_decision(client, runtime, m
     invoke = runtime.graph.ainvoke
 
     async def pause_then_fail(*args, **kwargs):
-        result = await invoke(*args, **kwargs)
+        await invoke(*args, **kwargs)
+        result = (await runtime.runner.get_state(kwargs["config"])).values
         pending = result["pending_action"]
         batch = result["topic_batch"]
         accepted = await client.post(

@@ -143,7 +143,7 @@ async def test_single_page_failure_keeps_successful_pages_and_wechat(client, run
     restored = await progress(client, project_id)
     assert restored["pending_action"]["type"] == "generation_retry"
     assert restored["pending_action"]["id"] != state["pending_action"]["id"]
-    checkpoint = await runtime.graph.aget_state(runtime.runner.config(restored["thread_id"]))
+    checkpoint = await runtime.runner.get_state(runtime.runner.config(restored["thread_id"]))
     assert "generation_status" not in checkpoint.values
     assert checkpoint.values["wechat_result"]["product_id"] == wechat_row["id"]
     state = restored

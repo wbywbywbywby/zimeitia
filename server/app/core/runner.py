@@ -8,10 +8,11 @@
 import logging
 from typing import Any
 
-from langgraph.types import Command
+from langgraph.types import Command, StateSnapshot
 from psycopg import OperationalError
 
 from app.core.errors import DomainError
+from app.core.graph import NODE_FUNCTIONS
 from app.core.state import initial_state
 from app.core.usage import stream_preview
 
@@ -41,6 +42,40 @@ class WorkflowRunner:
         """
         return {"configurable": {"thread_id": thread_id}, "recursion_limit": 60}
 
+    async def get_state(self, config) -> StateSnapshot:
+        """暂停时，待办和阶段内的最新结果还在子图的检查点中。"""
+        current = await self.graph.aget_state(config, subgraphs=True)
+        for task in current.tasks:
+            if task.interrupts and task.state is not None:
+                return task.state
+        return current
+
+    async def _continue(self, project_id, config, current):
+        if current.next:
+            return await self._invoke(project_id, config, None)
+
+        # 旧版单图的待执行节点在新主图里没有同名入口。只在首次恢复时转入对应子图。
+        saved = await self.graph.checkpointer.aget_tuple(config)
+        channels = saved.checkpoint["channel_values"]
+        nodes = [name for name in NODE_FUNCTIONS if f"branch:to:{name}" in channels]
+        if "branch:to:register_publications" in channels:
+            nodes = ["review_release"]
+        join = "join:build_xhs+build_wechat:collect_outputs"
+        if join in channels:
+            nodes = ["collect_outputs"]
+        if not nodes:
+            return current.values
+        # 并行执行中断时，已完成分支的输出可能还在检查点的待合并写入里。
+        state = current.values.copy()
+        if len(nodes) == 2:
+            for _, key, value in saved.pending_writes:
+                if key == join:
+                    nodes.remove(value)
+                elif key in ("xhs_result", "wechat_result"):
+                    state[key] = value
+        config["configurable"]["legacy_nodes"] = nodes or ["collect_outputs"]
+        return await self._invoke(project_id, config, state)
+
     async def start(self, project_id: str, thread_id: str, brief: dict[str, Any], state=None):
         """
         启动新项目，或继续已有线程的未完成步骤。
@@ -55,13 +90,13 @@ class WorkflowRunner:
             执行到下一个人工暂停点或结束时的工作流状态。
         """
         config = self.config(thread_id)
-        current = await self.graph.aget_state(config)
+        current = await self.get_state(config)
         # 使用同一个 thread_id 才能找到之前保存的工作流进度，避免重复从头生成。
         if not current.values:
             return await self._invoke(project_id, config, state or initial_state(project_id, brief))
-        if current.next and not any(task.interrupts for task in current.tasks):
-            return await self._invoke(project_id, config, None)
-        return current.values
+        if any(task.interrupts for task in current.tasks) or (not current.next and current.values.get("pending_action")):
+            return current.values
+        return await self._continue(project_id, config, current)
 
     async def resume(self, project_id: str, thread_id: str, decision: dict[str, Any]):
         """
@@ -78,29 +113,22 @@ class WorkflowRunner:
             本次执行后的状态，或当前无需继续执行的状态。
         """
         config = self.config(thread_id)
-        current = await self.graph.aget_state(config)
+        current = await self.get_state(config)
         if not current.values:
             raise DomainError("checkpoint_not_found", "工作流检查点不存在，无法恢复")
-        pending = current.values.get("pending_action")
-        # 只有当前暂停的待办和收到的决定对得上，才把决定交回工作流。
-        # 只有仍处于人工中断时，才需要用 Command(resume=...) 提交决定。
+        # 决定可能在中断点写入检查点前就已被接受，也可能已消费但后续节点故障。
         if any(task.interrupts for task in current.tasks):
-            if not pending or pending.get("id") != decision["review_task_id"]:
-                return current.values
+            state = current.values
+        else:
+            state = await self._continue(project_id, config, current)
+            if not state.get("__interrupt__"):
+                return state
+
+        # 重试时只向同一条待办提交决定，避免旧决定干扰新待办。
+        pending = state.get("pending_action")
+        if pending and pending["id"] == decision.get("review_task_id"):
             return await self._invoke(project_id, config, Command(resume=decision))
-        # 旧图在确认后单独调度登记节点。新图忽略了这个节点，需识别尚未消费的旧入口。
-        if not current.next and (current.values.get("publish_plan") or {}).get("id"):
-            saved = await self.graph.checkpointer.aget_tuple(config)
-            if saved and "branch:to:register_publications" in saved.checkpoint["channel_values"]:
-                return await self._invoke(project_id, config, current.values)
-        # 决定已消费但后续节点故障时，从检查点继续执行。重复提交旧决定会干扰新待办。
-        if current.next:
-            recovered = await self._invoke(project_id, config, None)
-            # 待办可能在中断点写入检查点前就已被接受，先运行到中断再交回同一待办的决定。
-            if recovered.get("__interrupt__") and recovered["pending_action"]["id"] == decision.get("review_task_id"):
-                return await self._invoke(project_id, config, Command(resume=decision))
-            return recovered
-        return current.values
+        return state
 
     async def _invoke(self, project_id: str, config: dict[str, Any], state):
         async def preview(text: str) -> None:
@@ -113,7 +141,10 @@ class WorkflowRunner:
 
         context = stream_preview.set(preview)
         try:
-            return await self.graph.ainvoke(state, config=config)
+            result = await self.graph.ainvoke(state, config=config)
+            if result.get("__interrupt__"):
+                return {**(await self.get_state(config)).values, "__interrupt__": result["__interrupt__"]}
+            return result
         finally:
             stream_preview.reset(context)
 
@@ -130,7 +161,7 @@ class WorkflowRunner:
             新预览待办生成后的工作流状态。
         """
         config = self.config(thread_id)
-        current = await self.graph.aget_state(config)
+        current = await self.get_state(config)
         if not current.values:
             raise DomainError("checkpoint_not_found", "工作流检查点不存在，无法重新预览")
         plan = current.values.get("publish_plan") or {}

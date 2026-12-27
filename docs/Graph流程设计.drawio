@@ -1,2 +1,335 @@
 <?xml version='1.0' encoding='utf-8'?>
-<mxfile host="app.diagrams.net"><diagram name="创作流程"><mxGraphModel dx="2160" dy="1320" grid="0" page="1" pageWidth="2160" pageHeight="1320" background="#fffefd"><root><mxCell id="0" /><mxCell id="1" parent="0" /><mxCell id="heading" value="宠物自媒体 · Graph 流程设计" style="text;html=1;align=left;verticalAlign=middle;fontSize=44;fontStyle=1;fontFamily=Microsoft YaHei;fontColor=#252d36;" vertex="1" parent="1"><mxGeometry x="72" y="34" width="900" height="78" as="geometry" /></mxCell><mxCell id="legend0" value="自动执行" style="rounded=1;fillColor=#c1e1fa;strokeColor=#215d9f;fontFamily=Microsoft YaHei;fontSize=20;" vertex="1" parent="1"><mxGeometry x="1280" y="51" width="165" height="40" as="geometry" /></mxCell><mxCell id="legend1" value="人工决定" style="rounded=1;fillColor=#f9d0cd;strokeColor=#a83430;fontFamily=Microsoft YaHei;fontSize=20;" vertex="1" parent="1"><mxGeometry x="1510" y="51" width="165" height="40" as="geometry" /></mxCell><mxCell id="shortcut" value="重新预览入口" style="text;dashed=1;strokeColor=#8a9198;fontFamily=Microsoft YaHei;fontSize=20;" vertex="1" parent="1"><mxGeometry x="1750" y="51" width="220" height="40" as="geometry" /></mxCell><mxCell id="START" value="START&lt;br&gt;&lt;font face=&quot;Consolas&quot; size=&quot;19&quot; color=&quot;#3e4855&quot;&gt;graph.py&lt;/font&gt;" style="rounded=1;arcSize=18;html=1;whiteSpace=wrap;align=center;verticalAlign=middle;strokeWidth=2;sketch=1;fontFamily=Segoe Print;fontSize=22;fillColor=#fffefd;strokeColor=#252d36;fontColor=#252d36;dashed=1;dashPattern=6 4;fontSize=28;" vertex="1" parent="1"><mxGeometry x="106.0" y="162.0" width="288" height="136" as="geometry" /></mxCell><mxCell id="propose_topics" value="propose_topics&lt;br&gt;&lt;font face=&quot;Microsoft YaHei&quot; size=&quot;25&quot;&gt;生成候选选题&lt;/font&gt;&lt;br&gt;&lt;font face=&quot;Consolas&quot; size=&quot;19&quot; color=&quot;#3e4855&quot;&gt;nodes/topics.py&lt;/font&gt;" style="rounded=1;arcSize=18;html=1;whiteSpace=wrap;align=center;verticalAlign=middle;strokeWidth=2;sketch=1;fontFamily=Segoe Print;fontSize=22;fillColor=#c1e1fa;strokeColor=#3979bd;fontColor=#215d9f;" vertex="1" parent="1"><mxGeometry x="521.0" y="162.0" width="288" height="136" as="geometry" /></mxCell><mxCell id="choose_topic" value="choose_topic&lt;br&gt;&lt;font face=&quot;Microsoft YaHei&quot; size=&quot;25&quot;&gt;人工选题&lt;/font&gt;&lt;br&gt;&lt;font face=&quot;Consolas&quot; size=&quot;19&quot; color=&quot;#3e4855&quot;&gt;nodes/topics.py&lt;/font&gt;" style="rounded=1;arcSize=18;html=1;whiteSpace=wrap;align=center;verticalAlign=middle;strokeWidth=2;sketch=1;fontFamily=Segoe Print;fontSize=22;fillColor=#f9d0cd;strokeColor=#d44c44;fontColor=#a83430;" vertex="1" parent="1"><mxGeometry x="936.0" y="162.0" width="288" height="136" as="geometry" /></mxCell><mxCell id="prepare_sources" value="prepare_sources&lt;br&gt;&lt;font face=&quot;Microsoft YaHei&quot; size=&quot;25&quot;&gt;整理资料&lt;/font&gt;&lt;br&gt;&lt;font face=&quot;Consolas&quot; size=&quot;19&quot; color=&quot;#3e4855&quot;&gt;nodes/evidence.py&lt;/font&gt;" style="rounded=1;arcSize=18;html=1;whiteSpace=wrap;align=center;verticalAlign=middle;strokeWidth=2;sketch=1;fontFamily=Segoe Print;fontSize=22;fillColor=#c1e1fa;strokeColor=#3979bd;fontColor=#215d9f;" vertex="1" parent="1"><mxGeometry x="1351.0" y="162.0" width="288" height="136" as="geometry" /></mxCell><mxCell id="write_draft" value="write_draft&lt;br&gt;&lt;font face=&quot;Microsoft YaHei&quot; size=&quot;25&quot;&gt;生成初稿&lt;/font&gt;&lt;br&gt;&lt;font face=&quot;Consolas&quot; size=&quot;19&quot; color=&quot;#3e4855&quot;&gt;nodes/writing.py&lt;/font&gt;" style="rounded=1;arcSize=18;html=1;whiteSpace=wrap;align=center;verticalAlign=middle;strokeWidth=2;sketch=1;fontFamily=Segoe Print;fontSize=22;fillColor=#c1e1fa;strokeColor=#3979bd;fontColor=#215d9f;" vertex="1" parent="1"><mxGeometry x="1766.0" y="162.0" width="288" height="136" as="geometry" /></mxCell><mxCell id="verify_draft" value="verify_draft&lt;br&gt;&lt;font face=&quot;Microsoft YaHei&quot; size=&quot;25&quot;&gt;核查稿件与证据&lt;/font&gt;&lt;br&gt;&lt;font face=&quot;Consolas&quot; size=&quot;19&quot; color=&quot;#3e4855&quot;&gt;nodes/evidence.py&lt;/font&gt;" style="rounded=1;arcSize=18;html=1;whiteSpace=wrap;align=center;verticalAlign=middle;strokeWidth=2;sketch=1;fontFamily=Segoe Print;fontSize=22;fillColor=#c1e1fa;strokeColor=#3979bd;fontColor=#215d9f;" vertex="1" parent="1"><mxGeometry x="1766.0" y="472.0" width="288" height="136" as="geometry" /></mxCell><mxCell id="review_draft" value="review_draft&lt;br&gt;&lt;font face=&quot;Microsoft YaHei&quot; size=&quot;25&quot;&gt;人工审核稿件&lt;/font&gt;&lt;br&gt;&lt;font face=&quot;Consolas&quot; size=&quot;19&quot; color=&quot;#3e4855&quot;&gt;nodes/review.py&lt;/font&gt;" style="rounded=1;arcSize=18;html=1;whiteSpace=wrap;align=center;verticalAlign=middle;strokeWidth=2;sketch=1;fontFamily=Segoe Print;fontSize=22;fillColor=#f9d0cd;strokeColor=#d44c44;fontColor=#a83430;" vertex="1" parent="1"><mxGeometry x="1351.0" y="472.0" width="288" height="136" as="geometry" /></mxCell><mxCell id="approve_version" value="approve_version&lt;br&gt;&lt;font face=&quot;Microsoft YaHei&quot; size=&quot;25&quot;&gt;锁定已审版本&lt;/font&gt;&lt;br&gt;&lt;font face=&quot;Consolas&quot; size=&quot;19&quot; color=&quot;#3e4855&quot;&gt;nodes/review.py&lt;/font&gt;" style="rounded=1;arcSize=18;html=1;whiteSpace=wrap;align=center;verticalAlign=middle;strokeWidth=2;sketch=1;fontFamily=Segoe Print;fontSize=22;fillColor=#c1e1fa;strokeColor=#3979bd;fontColor=#215d9f;" vertex="1" parent="1"><mxGeometry x="936.0" y="472.0" width="288" height="136" as="geometry" /></mxCell><mxCell id="build_xhs" value="build_xhs&lt;br&gt;&lt;font face=&quot;Microsoft YaHei&quot; size=&quot;25&quot;&gt;制作小红书图文&lt;/font&gt;&lt;br&gt;&lt;font face=&quot;Consolas&quot; size=&quot;19&quot; color=&quot;#3e4855&quot;&gt;nodes/outputs.py&lt;/font&gt;" style="rounded=1;arcSize=18;html=1;whiteSpace=wrap;align=center;verticalAlign=middle;strokeWidth=2;sketch=1;fontFamily=Segoe Print;fontSize=22;fillColor=#c1e1fa;strokeColor=#3979bd;fontColor=#215d9f;" vertex="1" parent="1"><mxGeometry x="521.0" y="354.0" width="288" height="136" as="geometry" /></mxCell><mxCell id="build_wechat" value="build_wechat&lt;br&gt;&lt;font face=&quot;Microsoft YaHei&quot; size=&quot;25&quot;&gt;排版公众号长文&lt;/font&gt;&lt;br&gt;&lt;font face=&quot;Consolas&quot; size=&quot;19&quot; color=&quot;#3e4855&quot;&gt;nodes/outputs.py&lt;/font&gt;" style="rounded=1;arcSize=18;html=1;whiteSpace=wrap;align=center;verticalAlign=middle;strokeWidth=2;sketch=1;fontFamily=Segoe Print;fontSize=22;fillColor=#c1e1fa;strokeColor=#3979bd;fontColor=#215d9f;" vertex="1" parent="1"><mxGeometry x="521.0" y="590.0" width="288" height="136" as="geometry" /></mxCell><mxCell id="collect_outputs" value="collect_outputs&lt;br&gt;&lt;font face=&quot;Microsoft YaHei&quot; size=&quot;25&quot;&gt;汇总双渠道成品&lt;/font&gt;&lt;br&gt;&lt;font face=&quot;Consolas&quot; size=&quot;19&quot; color=&quot;#3e4855&quot;&gt;nodes/outputs.py&lt;/font&gt;" style="rounded=1;arcSize=18;html=1;whiteSpace=wrap;align=center;verticalAlign=middle;strokeWidth=2;sketch=1;fontFamily=Segoe Print;fontSize=22;fillColor=#c1e1fa;strokeColor=#3979bd;fontColor=#215d9f;" vertex="1" parent="1"><mxGeometry x="106.0" y="472.0" width="288" height="136" as="geometry" /></mxCell><mxCell id="await_retry" value="await_retry&lt;br&gt;&lt;font face=&quot;Microsoft YaHei&quot; size=&quot;25&quot;&gt;人工确认重试&lt;/font&gt;&lt;br&gt;&lt;font face=&quot;Consolas&quot; size=&quot;19&quot; color=&quot;#3e4855&quot;&gt;nodes/outputs.py&lt;/font&gt;" style="rounded=1;arcSize=18;html=1;whiteSpace=wrap;align=center;verticalAlign=middle;strokeWidth=2;sketch=1;fontFamily=Segoe Print;fontSize=22;fillColor=#f9d0cd;strokeColor=#d44c44;fontColor=#a83430;" vertex="1" parent="1"><mxGeometry x="106.0" y="807.0" width="288" height="136" as="geometry" /></mxCell><mxCell id="repair_outputs" value="repair_outputs&lt;br&gt;&lt;font face=&quot;Microsoft YaHei&quot; size=&quot;25&quot;&gt;修复失败项&lt;/font&gt;&lt;br&gt;&lt;font face=&quot;Consolas&quot; size=&quot;19&quot; color=&quot;#3e4855&quot;&gt;nodes/outputs.py&lt;/font&gt;" style="rounded=1;arcSize=18;html=1;whiteSpace=wrap;align=center;verticalAlign=middle;strokeWidth=2;sketch=1;fontFamily=Segoe Print;fontSize=22;fillColor=#c1e1fa;strokeColor=#3979bd;fontColor=#215d9f;" vertex="1" parent="1"><mxGeometry x="521.0" y="807.0" width="288" height="136" as="geometry" /></mxCell><mxCell id="revise_draft" value="revise_draft&lt;br&gt;&lt;font face=&quot;Microsoft YaHei&quot; size=&quot;25&quot;&gt;按意见改稿&lt;/font&gt;&lt;br&gt;&lt;font face=&quot;Consolas&quot; size=&quot;19&quot; color=&quot;#3e4855&quot;&gt;nodes/writing.py&lt;/font&gt;" style="rounded=1;arcSize=18;html=1;whiteSpace=wrap;align=center;verticalAlign=middle;strokeWidth=2;sketch=1;fontFamily=Segoe Print;fontSize=22;fillColor=#c1e1fa;strokeColor=#3979bd;fontColor=#215d9f;" vertex="1" parent="1"><mxGeometry x="1136.0" y="807.0" width="288" height="136" as="geometry" /></mxCell><mxCell id="update_sources" value="update_sources&lt;br&gt;&lt;font face=&quot;Microsoft YaHei&quot; size=&quot;25&quot;&gt;补充资料&lt;/font&gt;&lt;br&gt;&lt;font face=&quot;Consolas&quot; size=&quot;19&quot; color=&quot;#3e4855&quot;&gt;nodes/evidence.py&lt;/font&gt;" style="rounded=1;arcSize=18;html=1;whiteSpace=wrap;align=center;verticalAlign=middle;strokeWidth=2;sketch=1;fontFamily=Segoe Print;fontSize=22;fillColor=#c1e1fa;strokeColor=#3979bd;fontColor=#215d9f;" vertex="1" parent="1"><mxGeometry x="1561.0" y="807.0" width="288" height="136" as="geometry" /></mxCell><mxCell id="prepare_preview" value="prepare_preview&lt;br&gt;&lt;font face=&quot;Microsoft YaHei&quot; size=&quot;25&quot;&gt;准备双渠道预览&lt;/font&gt;&lt;br&gt;&lt;font face=&quot;Consolas&quot; size=&quot;19&quot; color=&quot;#3e4855&quot;&gt;nodes/publishing.py&lt;/font&gt;" style="rounded=1;arcSize=18;html=1;whiteSpace=wrap;align=center;verticalAlign=middle;strokeWidth=2;sketch=1;fontFamily=Segoe Print;fontSize=22;fillColor=#c1e1fa;strokeColor=#3979bd;fontColor=#215d9f;" vertex="1" parent="1"><mxGeometry x="106.0" y="1082.0" width="288" height="136" as="geometry" /></mxCell><mxCell id="review_release" value="review_release&lt;br&gt;&lt;font face=&quot;Microsoft YaHei&quot; size=&quot;25&quot;&gt;确认并登记发布&lt;/font&gt;&lt;br&gt;&lt;font face=&quot;Consolas&quot; size=&quot;19&quot; color=&quot;#3e4855&quot;&gt;nodes/publishing.py&lt;/font&gt;" style="rounded=1;arcSize=18;html=1;whiteSpace=wrap;align=center;verticalAlign=middle;strokeWidth=2;sketch=1;fontFamily=Segoe Print;fontSize=22;fillColor=#f9d0cd;strokeColor=#d44c44;fontColor=#a83430;" vertex="1" parent="1"><mxGeometry x="521.0" y="1082.0" width="288" height="136" as="geometry" /></mxCell><mxCell id="END" value="END&lt;br&gt;&lt;font face=&quot;Consolas&quot; size=&quot;19&quot; color=&quot;#3e4855&quot;&gt;graph.py&lt;/font&gt;" style="rounded=1;arcSize=18;html=1;whiteSpace=wrap;align=center;verticalAlign=middle;strokeWidth=2;sketch=1;fontFamily=Segoe Print;fontSize=22;fillColor=#fffefd;strokeColor=#252d36;fontColor=#252d36;dashed=1;dashPattern=6 4;fontSize=28;" vertex="1" parent="1"><mxGeometry x="936.0" y="1082.0" width="288" height="136" as="geometry" /></mxCell><mxCell id="e0" style="edgeStyle=none;rounded=0;html=1;endArrow=open;endSize=12;strokeWidth=2;strokeColor=#c44037;exitX=1.0;exitY=0.5;entryX=0.0;entryY=0.5;" edge="1" parent="1" source="START" target="propose_topics"><mxGeometry relative="1" as="geometry"><Array as="points" /></mxGeometry></mxCell><mxCell id="e1" style="edgeStyle=none;rounded=0;html=1;endArrow=open;endSize=12;strokeWidth=2;strokeColor=#c44037;exitX=1.0;exitY=0.5;entryX=0.0;entryY=0.5;" edge="1" parent="1" source="propose_topics" target="choose_topic"><mxGeometry relative="1" as="geometry"><Array as="points" /></mxGeometry></mxCell><mxCell id="e2" style="edgeStyle=none;rounded=0;html=1;endArrow=open;endSize=12;strokeWidth=2;strokeColor=#c44037;exitX=1.0;exitY=0.5;entryX=0.0;entryY=0.5;" edge="1" parent="1" source="choose_topic" target="prepare_sources"><mxGeometry relative="1" as="geometry"><Array as="points" /></mxGeometry></mxCell><mxCell id="e2text" value="选定" style="text;html=1;align=center;verticalAlign=middle;fillColor=none;strokeColor=none;fontFamily=Microsoft YaHei;fontSize=20;fontColor=#c44037;" vertex="1" parent="1"><mxGeometry x="1173" y="184" width="230" height="38" as="geometry" /></mxCell><mxCell id="e3" style="edgeStyle=none;rounded=0;html=1;endArrow=open;endSize=12;strokeWidth=2;strokeColor=#c44037;exitX=1.0;exitY=0.5;entryX=0.0;entryY=0.5;" edge="1" parent="1" source="prepare_sources" target="write_draft"><mxGeometry relative="1" as="geometry"><Array as="points" /></mxGeometry></mxCell><mxCell id="e4" style="edgeStyle=none;rounded=0;html=1;endArrow=open;endSize=12;strokeWidth=2;strokeColor=#c44037;exitX=0.5;exitY=0.0;entryX=0.5;entryY=0.0;" edge="1" parent="1" source="choose_topic" target="propose_topics"><mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="1080" y="128" /><mxPoint x="665" y="128" /></Array></mxGeometry></mxCell><mxCell id="e4text" value="换一批" style="text;html=1;align=center;verticalAlign=middle;fillColor=none;strokeColor=none;fontFamily=Microsoft YaHei;fontSize=20;fontColor=#c44037;" vertex="1" parent="1"><mxGeometry x="757" y="109" width="230" height="38" as="geometry" /></mxCell><mxCell id="e5" style="edgeStyle=none;rounded=0;html=1;endArrow=open;endSize=12;strokeWidth=2;strokeColor=#c44037;exitX=0.5;exitY=1.0;entryX=0.5;entryY=0.0;" edge="1" parent="1" source="write_draft" target="verify_draft"><mxGeometry relative="1" as="geometry"><Array as="points" /></mxGeometry></mxCell><mxCell id="e6" style="edgeStyle=none;rounded=0;html=1;endArrow=open;endSize=12;strokeWidth=2;strokeColor=#c44037;exitX=0.0;exitY=0.5;entryX=1.0;entryY=0.5;" edge="1" parent="1" source="verify_draft" target="review_draft"><mxGeometry relative="1" as="geometry"><Array as="points" /></mxGeometry></mxCell><mxCell id="e7" style="edgeStyle=none;rounded=0;html=1;endArrow=open;endSize=12;strokeWidth=2;strokeColor=#c44037;exitX=0.0;exitY=0.5;entryX=1.0;entryY=0.5;" edge="1" parent="1" source="review_draft" target="approve_version"><mxGeometry relative="1" as="geometry"><Array as="points" /></mxGeometry></mxCell><mxCell id="e7text" value="通过" style="text;html=1;align=center;verticalAlign=middle;fillColor=none;strokeColor=none;fontFamily=Microsoft YaHei;fontSize=20;fontColor=#c44037;" vertex="1" parent="1"><mxGeometry x="1172" y="494" width="230" height="38" as="geometry" /></mxCell><mxCell id="e8" style="edgeStyle=none;rounded=0;html=1;endArrow=open;endSize=12;strokeWidth=2;strokeColor=#c44037;exitX=0.0;exitY=0.3382352941176471;entryX=1.0;entryY=0.5;" edge="1" parent="1" source="approve_version" target="build_xhs"><mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="873" y="518" /><mxPoint x="873" y="422" /></Array></mxGeometry></mxCell><mxCell id="e9" style="edgeStyle=none;rounded=0;html=1;endArrow=open;endSize=12;strokeWidth=2;strokeColor=#c44037;exitX=0.0;exitY=0.5;entryX=1.0;entryY=0.3382352941176471;" edge="1" parent="1" source="build_xhs" target="collect_outputs"><mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="458" y="422" /><mxPoint x="458" y="518" /></Array></mxGeometry></mxCell><mxCell id="e10" style="edgeStyle=none;rounded=0;html=1;endArrow=open;endSize=12;strokeWidth=2;strokeColor=#c44037;exitX=0.0;exitY=0.6617647058823529;entryX=1.0;entryY=0.5;" edge="1" parent="1" source="approve_version" target="build_wechat"><mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="873" y="562" /><mxPoint x="873" y="658" /></Array></mxGeometry></mxCell><mxCell id="e11" style="edgeStyle=none;rounded=0;html=1;endArrow=open;endSize=12;strokeWidth=2;strokeColor=#c44037;exitX=0.0;exitY=0.5;entryX=1.0;entryY=0.6617647058823529;" edge="1" parent="1" source="build_wechat" target="collect_outputs"><mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="458" y="658" /><mxPoint x="458" y="562" /></Array></mxGeometry></mxCell><mxCell id="e12" style="edgeStyle=none;rounded=0;html=1;endArrow=open;endSize=12;strokeWidth=2;strokeColor=#c44037;exitX=0.23958333333333334;exitY=1.0;entryX=0.5;entryY=0.0;" edge="1" parent="1" source="review_draft" target="revise_draft"><mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="1420" y="695" /><mxPoint x="1280" y="695" /></Array></mxGeometry></mxCell><mxCell id="e12text" value="退回修改" style="text;html=1;align=center;verticalAlign=middle;fillColor=none;strokeColor=none;fontFamily=Microsoft YaHei;fontSize=20;fontColor=#c44037;" vertex="1" parent="1"><mxGeometry x="1165" y="725" width="230" height="38" as="geometry" /></mxCell><mxCell id="e13" style="edgeStyle=none;rounded=0;html=1;endArrow=open;endSize=12;strokeWidth=2;strokeColor=#c44037;exitX=0.7604166666666666;exitY=1.0;entryX=0.5;entryY=0.0;" edge="1" parent="1" source="review_draft" target="update_sources"><mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="1570" y="695" /><mxPoint x="1705" y="695" /></Array></mxGeometry></mxCell><mxCell id="e13text" value="补证" style="text;html=1;align=center;verticalAlign=middle;fillColor=none;strokeColor=none;fontFamily=Microsoft YaHei;fontSize=20;fontColor=#c44037;" vertex="1" parent="1"><mxGeometry x="1590" y="725" width="230" height="38" as="geometry" /></mxCell><mxCell id="e14" style="edgeStyle=none;rounded=0;html=1;endArrow=open;endSize=12;strokeWidth=2;strokeColor=#c44037;exitX=0.5;exitY=1.0;entryX=1.0;entryY=0.6691176470588235;" edge="1" parent="1" source="revise_draft" target="verify_draft"><mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="1280" y="988" /><mxPoint x="2100" y="988" /><mxPoint x="2100" y="563" /></Array></mxGeometry></mxCell><mxCell id="e14text" value="改稿后重新核查" style="text;html=1;align=center;verticalAlign=middle;fillColor=none;strokeColor=none;fontFamily=Microsoft YaHei;fontSize=20;fontColor=#c44037;" vertex="1" parent="1"><mxGeometry x="1545" y="969" width="230" height="38" as="geometry" /></mxCell><mxCell id="e15" style="edgeStyle=none;rounded=0;html=1;endArrow=open;endSize=12;strokeWidth=2;strokeColor=#c44037;exitX=1.0;exitY=0.5;entryX=0.5;entryY=1.0;" edge="1" parent="1" source="update_sources" target="verify_draft"><mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="2015" y="875" /><mxPoint x="2015" y="640" /><mxPoint x="1910" y="640" /></Array></mxGeometry></mxCell><mxCell id="e15text" value="补证后重新核查" style="text;html=1;align=center;verticalAlign=middle;fillColor=none;strokeColor=none;fontFamily=Microsoft YaHei;fontSize=20;fontColor=#c44037;" vertex="1" parent="1"><mxGeometry x="1825" y="759" width="230" height="38" as="geometry" /></mxCell><mxCell id="e16" style="edgeStyle=none;rounded=0;html=1;endArrow=open;endSize=12;strokeWidth=2;strokeColor=#c44037;exitX=0.7083333333333334;exitY=1.0;entryX=0.5;entryY=0.0;" edge="1" parent="1" source="collect_outputs" target="await_retry"><mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="310" y="765" /><mxPoint x="250" y="765" /></Array></mxGeometry></mxCell><mxCell id="e16text" value="有失败项" style="text;html=1;align=center;verticalAlign=middle;fillColor=none;strokeColor=none;fontFamily=Microsoft YaHei;fontSize=20;fontColor=#c44037;" vertex="1" parent="1"><mxGeometry x="195" y="643" width="230" height="38" as="geometry" /></mxCell><mxCell id="e17" style="edgeStyle=none;rounded=0;html=1;endArrow=open;endSize=12;strokeWidth=2;strokeColor=#c44037;exitX=1.0;exitY=0.5;entryX=0.0;entryY=0.5;" edge="1" parent="1" source="await_retry" target="repair_outputs"><mxGeometry relative="1" as="geometry"><Array as="points" /></mxGeometry></mxCell><mxCell id="e17text" value="确认" style="text;html=1;align=center;verticalAlign=middle;fillColor=none;strokeColor=none;fontFamily=Microsoft YaHei;fontSize=20;fontColor=#c44037;" vertex="1" parent="1"><mxGeometry x="343" y="828" width="230" height="38" as="geometry" /></mxCell><mxCell id="e18" style="edgeStyle=none;rounded=0;html=1;endArrow=open;endSize=12;strokeWidth=2;strokeColor=#c44037;exitX=0.5;exitY=0.0;entryX=0.8888888888888888;entryY=1.0;" edge="1" parent="1" source="repair_outputs" target="collect_outputs"><mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="665" y="766" /><mxPoint x="409" y="766" /><mxPoint x="409" y="690" /><mxPoint x="362" y="690" /></Array></mxGeometry></mxCell><mxCell id="e18text" value="重新汇总" style="text;html=1;align=center;verticalAlign=middle;fillColor=none;strokeColor=none;fontFamily=Microsoft YaHei;fontSize=20;fontColor=#c44037;" vertex="1" parent="1"><mxGeometry x="439" y="747" width="230" height="38" as="geometry" /></mxCell><mxCell id="e19" style="edgeStyle=none;rounded=0;html=1;endArrow=open;endSize=12;strokeWidth=2;strokeColor=#c44037;exitX=0.2569444444444444;exitY=1.0;entryX=0.2569444444444444;entryY=0.0;" edge="1" parent="1" source="collect_outputs" target="prepare_preview"><mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="180" y="659" /><mxPoint x="80" y="659" /><mxPoint x="80" y="1060" /><mxPoint x="180" y="1060" /></Array></mxGeometry></mxCell><mxCell id="e19text" value="全部合格" style="text;html=1;align=center;verticalAlign=middle;fillColor=none;strokeColor=none;fontFamily=Microsoft YaHei;fontSize=20;fontColor=#c44037;" vertex="1" parent="1"><mxGeometry x="-35" y="727" width="230" height="38" as="geometry" /></mxCell><mxCell id="e20" style="edgeStyle=none;rounded=0;html=1;endArrow=open;endSize=12;strokeWidth=2;strokeColor=#8a9198;exitX=0.0;exitY=0.5;entryX=0.0;entryY=0.5;dashed=1;" edge="1" parent="1" source="START" target="prepare_preview"><mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="32" y="230" /><mxPoint x="32" y="1150" /></Array></mxGeometry></mxCell><mxCell id="e21" style="edgeStyle=none;rounded=0;html=1;endArrow=open;endSize=12;strokeWidth=2;strokeColor=#c44037;exitX=1.0;exitY=0.5;entryX=0.0;entryY=0.5;" edge="1" parent="1" source="prepare_preview" target="review_release"><mxGeometry relative="1" as="geometry"><Array as="points" /></mxGeometry></mxCell><mxCell id="e22" style="edgeStyle=none;rounded=0;html=1;endArrow=open;endSize=12;strokeWidth=2;strokeColor=#c44037;exitX=1.0;exitY=0.5;entryX=0.0;entryY=0.5;" edge="1" parent="1" source="review_release" target="END"><mxGeometry relative="1" as="geometry"><Array as="points" /></mxGeometry></mxCell><mxCell id="e22text" value="手动 / 自动" style="text;html=1;align=center;verticalAlign=middle;fillColor=none;strokeColor=none;fontFamily=Microsoft YaHei;fontSize=20;fontColor=#c44037;" vertex="1" parent="1"><mxGeometry x="758" y="1101" width="230" height="38" as="geometry" /></mxCell><mxCell id="note" value="工作流结束于发布登记&lt;br&gt;各渠道后续单独跟踪结果" style="text;html=1;align=left;verticalAlign=middle;fontFamily=Microsoft YaHei;fontSize=22;fontColor=#505969;" vertex="1" parent="1"><mxGeometry x="1351" y="1090" width="385" height="118" as="geometry" /></mxCell><mxCell id="foot" value="框内文件路径相对于 server/app/core/。蓝色节点自动执行，红色节点等待人工决定。" style="text;html=1;align=left;fontFamily=Microsoft YaHei;fontSize=20;" vertex="1" parent="1"><mxGeometry x="80" y="1260" width="1450" height="40" as="geometry" /></mxCell></root></mxGraphModel></diagram></mxfile>
+<mxfile host="app.diagrams.net">
+  <diagram name="创作流程" id="workflow">
+    <mxGraphModel dx="2160" dy="1320" grid="0" page="1" pageWidth="2160" pageHeight="1320" background="#fffefd">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="heading" value="宠物自媒体 · Graph 流程设计" style="text;html=1;align=left;verticalAlign=middle;spacing=0;fontFamily=Microsoft YaHei;fontSize=40;fontColor=#243447;fontStyle=1;strokeColor=none;fillColor=none;" vertex="1" parent="1">
+          <mxGeometry x="40" y="20" width="920" height="68" as="geometry" />
+        </mxCell>
+        <mxCell id="quick" value="主图串联 4 个子图，共 16 个业务节点" style="text;html=1;align=left;verticalAlign=middle;spacing=0;fontFamily=Microsoft YaHei;fontSize=23;fontColor=#45596c;fontStyle=0;strokeColor=none;fillColor=none;" vertex="1" parent="1">
+          <mxGeometry x="953" y="34" width="580" height="44" as="geometry" />
+        </mxCell>
+        <mxCell id="swatch0" value="" style="rounded=1;arcSize=20;fillColor=#c1e1fa;strokeColor=#215d9f;strokeWidth=2;" vertex="1" parent="1">
+          <mxGeometry x="1590" y="41" width="38" height="30" as="geometry" />
+        </mxCell>
+        <mxCell id="legend0" value="自动执行" style="text;html=1;align=left;verticalAlign=middle;spacing=0;fontFamily=Microsoft YaHei;fontSize=22;fontColor=#243447;fontStyle=0;strokeColor=none;fillColor=none;" vertex="1" parent="1">
+          <mxGeometry x="1644" y="34" width="190" height="44" as="geometry" />
+        </mxCell>
+        <mxCell id="swatch1" value="" style="rounded=1;arcSize=20;fillColor=#f9d0cd;strokeColor=#a83430;strokeWidth=2;" vertex="1" parent="1">
+          <mxGeometry x="1840" y="41" width="38" height="30" as="geometry" />
+        </mxCell>
+        <mxCell id="legend1" value="人工暂停" style="text;html=1;align=left;verticalAlign=middle;spacing=0;fontFamily=Microsoft YaHei;fontSize=22;fontColor=#243447;fontStyle=0;strokeColor=none;fillColor=none;" vertex="1" parent="1">
+          <mxGeometry x="1894" y="34" width="190" height="44" as="geometry" />
+        </mxCell>
+        <mxCell id="main_START" value="START" style="rounded=1;arcSize=14;whiteSpace=wrap;html=1;fontFamily=Microsoft YaHei;fontStyle=1;fontSize=23;strokeWidth=2;strokeColor=#7a91aa;fillColor=#ffffff;fontColor=#243447;" vertex="1" parent="1">
+          <mxGeometry x="40" y="112" width="150" height="87" as="geometry" />
+        </mxCell>
+        <mxCell id="main_topic_graph" value="选题&lt;br&gt;&lt;span style=&quot;font-family:Consolas;color:#215d9f;font-size:19px;&quot;&gt;topic_graph&lt;/span&gt;" style="rounded=1;arcSize=14;whiteSpace=wrap;html=1;fontFamily=Microsoft YaHei;fontStyle=1;fontSize=23;strokeWidth=2;strokeColor=#7a91aa;fillColor=#ffffff;fontColor=#243447;" vertex="1" parent="1">
+          <mxGeometry x="260" y="112" width="320" height="87" as="geometry" />
+        </mxCell>
+        <mxCell id="main_writing_graph" value="写稿&lt;br&gt;&lt;span style=&quot;font-family:Consolas;color:#215d9f;font-size:19px;&quot;&gt;writing_graph&lt;/span&gt;" style="rounded=1;arcSize=14;whiteSpace=wrap;html=1;fontFamily=Microsoft YaHei;fontStyle=1;fontSize=23;strokeWidth=2;strokeColor=#7a91aa;fillColor=#ffffff;fontColor=#243447;" vertex="1" parent="1">
+          <mxGeometry x="650" y="112" width="320" height="87" as="geometry" />
+        </mxCell>
+        <mxCell id="main_outputs_graph" value="双渠道制作&lt;br&gt;&lt;span style=&quot;font-family:Consolas;color:#215d9f;font-size:19px;&quot;&gt;outputs_graph&lt;/span&gt;" style="rounded=1;arcSize=14;whiteSpace=wrap;html=1;fontFamily=Microsoft YaHei;fontStyle=1;fontSize=23;strokeWidth=2;strokeColor=#7a91aa;fillColor=#ffffff;fontColor=#243447;" vertex="1" parent="1">
+          <mxGeometry x="1040" y="112" width="340" height="87" as="geometry" />
+        </mxCell>
+        <mxCell id="main_release_graph" value="发布&lt;br&gt;&lt;span style=&quot;font-family:Consolas;color:#215d9f;font-size:19px;&quot;&gt;release_graph&lt;/span&gt;" style="rounded=1;arcSize=14;whiteSpace=wrap;html=1;fontFamily=Microsoft YaHei;fontStyle=1;fontSize=23;strokeWidth=2;strokeColor=#7a91aa;fillColor=#ffffff;fontColor=#243447;" vertex="1" parent="1">
+          <mxGeometry x="1450" y="112" width="320" height="87" as="geometry" />
+        </mxCell>
+        <mxCell id="main_END" value="END" style="rounded=1;arcSize=14;whiteSpace=wrap;html=1;fontFamily=Microsoft YaHei;fontStyle=1;fontSize=23;strokeWidth=2;strokeColor=#7a91aa;fillColor=#ffffff;fontColor=#243447;" vertex="1" parent="1">
+          <mxGeometry x="1840" y="112" width="280" height="87" as="geometry" />
+        </mxCell>
+        <mxCell id="edge_main_START_main_topic_graph" style="edgeStyle=none;rounded=0;html=1;endArrow=block;endFill=1;endSize=10;strokeWidth=3;strokeColor=#516a84;exitX=1;exitY=0.5;entryX=0;entryY=0.5;" source="main_START" target="main_topic_graph" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="edge_main_topic_graph_main_writing_graph" style="edgeStyle=none;rounded=0;html=1;endArrow=block;endFill=1;endSize=10;strokeWidth=3;strokeColor=#516a84;exitX=1;exitY=0.5;entryX=0;entryY=0.5;" source="main_topic_graph" target="main_writing_graph" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="edge_main_writing_graph_main_outputs_graph" style="edgeStyle=none;rounded=0;html=1;endArrow=block;endFill=1;endSize=10;strokeWidth=3;strokeColor=#516a84;exitX=1;exitY=0.5;entryX=0;entryY=0.5;" source="main_writing_graph" target="main_outputs_graph" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="edge_main_outputs_graph_main_release_graph" style="edgeStyle=none;rounded=0;html=1;endArrow=block;endFill=1;endSize=10;strokeWidth=3;strokeColor=#516a84;exitX=1;exitY=0.5;entryX=0;entryY=0.5;" source="main_outputs_graph" target="main_release_graph" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="edge_main_release_graph_main_END" style="edgeStyle=none;rounded=0;html=1;endArrow=block;endFill=1;endSize=10;strokeWidth=3;strokeColor=#516a84;exitX=1;exitY=0.5;entryX=0;entryY=0.5;" source="main_release_graph" target="main_END" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="topic_graph" value="" style="group;container=1;collapsible=0;" vertex="1" parent="1">
+          <mxGeometry x="40" y="234" width="680" height="412" as="geometry" />
+        </mxCell>
+        <mxCell id="topic_graph_bg" value="" style="rounded=1;arcSize=8;fillColor=#f6f9fc;strokeColor=#c3d1df;strokeWidth=2;connectable=0;" vertex="1" parent="topic_graph">
+          <mxGeometry x="0" y="0" width="680" height="412" as="geometry" />
+        </mxCell>
+        <mxCell id="topic_graph_title" value="选题 · 2 个节点" style="text;html=1;align=left;verticalAlign=middle;spacing=0;fontFamily=Microsoft YaHei;fontSize=27;fontColor=#243447;fontStyle=1;strokeColor=none;fillColor=none;" vertex="1" parent="topic_graph">
+          <mxGeometry x="28" y="14" width="240" height="42" as="geometry" />
+        </mxCell>
+        <mxCell id="topic_graph_name" value="topic_graph" style="text;html=1;align=left;verticalAlign=middle;spacing=0;fontFamily=Consolas;fontSize=23;fontColor=#215d9f;fontStyle=1;strokeColor=none;fillColor=none;" vertex="1" parent="topic_graph">
+          <mxGeometry x="260" y="14" width="250" height="42" as="geometry" />
+        </mxCell>
+        <mxCell id="propose_topics" value="&lt;b&gt;生成候选题&lt;/b&gt;&lt;br&gt;&lt;span style=&quot;font-family:Consolas;font-size:19px;font-weight:bold;&quot;&gt;propose_topics&lt;/span&gt;&lt;br&gt;&lt;span style=&quot;font-family:Consolas;color:#45596c;font-size:16px;&quot;&gt;nodes/topics.py&lt;/span&gt;" style="rounded=1;arcSize=12;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;strokeWidth=2;fontFamily=Microsoft YaHei;fontSize=22;spacing=0;fillColor=#c1e1fa;strokeColor=#3979bd;fontColor=#215d9f;" vertex="1" parent="topic_graph">
+          <mxGeometry x="40" y="143" width="238" height="114" as="geometry" />
+        </mxCell>
+        <mxCell id="choose_topic" value="&lt;b&gt;人工选题&lt;/b&gt;&lt;br&gt;&lt;span style=&quot;font-family:Consolas;font-size:19px;font-weight:bold;&quot;&gt;choose_topic&lt;/span&gt;&lt;br&gt;&lt;span style=&quot;font-family:Consolas;color:#45596c;font-size:16px;&quot;&gt;nodes/topics.py&lt;/span&gt;" style="rounded=1;arcSize=12;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;strokeWidth=2;fontFamily=Microsoft YaHei;fontSize=22;spacing=0;fillColor=#f9d0cd;strokeColor=#be4b43;fontColor=#a83430;" vertex="1" parent="topic_graph">
+          <mxGeometry x="400" y="143" width="238" height="114" as="geometry" />
+        </mxCell>
+        <mxCell id="edge_propose_topics_choose_topic" style="edgeStyle=none;rounded=0;html=1;endArrow=block;endFill=1;endSize=10;strokeWidth=3;strokeColor=#516a84;exitX=1;exitY=0.5;entryX=0;entryY=0.5;" source="propose_topics" target="choose_topic" edge="1" parent="topic_graph">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="edge_choose_topic_propose_topics" style="edgeStyle=none;rounded=0;html=1;endArrow=block;endFill=1;endSize=10;strokeWidth=3;strokeColor=#516a84;exitX=0.5;exitY=0;entryX=0.5;entryY=0;" source="choose_topic" target="propose_topics" edge="1" parent="topic_graph">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="519" y="94" />
+              <mxPoint x="159" y="94" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="again" value="换一批" style="text;html=1;align=center;verticalAlign=middle;spacing=0;fontFamily=Microsoft YaHei;fontSize=19;fontColor=#a83430;fontStyle=0;strokeColor=none;fillColor=#f6f9fc;" vertex="1" parent="topic_graph">
+          <mxGeometry x="287.0" y="78" width="104" height="32" as="geometry" />
+        </mxCell>
+        <mxCell id="topics_exit" value="选定题目后退出选题子图，主图进入写稿。" style="text;html=1;align=center;verticalAlign=middle;spacing=0;fontFamily=Microsoft YaHei;fontSize=21;fontColor=#45596c;fontStyle=0;strokeColor=none;fillColor=none;" vertex="1" parent="topic_graph">
+          <mxGeometry x="38" y="303" width="602" height="55" as="geometry" />
+        </mxCell>
+        <mxCell id="writing_graph" value="" style="group;container=1;collapsible=0;" vertex="1" parent="1">
+          <mxGeometry x="756" y="234" width="1364" height="412" as="geometry" />
+        </mxCell>
+        <mxCell id="writing_graph_bg" value="" style="rounded=1;arcSize=8;fillColor=#f6f9fc;strokeColor=#c3d1df;strokeWidth=2;connectable=0;" vertex="1" parent="writing_graph">
+          <mxGeometry x="0" y="0" width="1364" height="412" as="geometry" />
+        </mxCell>
+        <mxCell id="writing_graph_title" value="写稿 · 7 个节点" style="text;html=1;align=left;verticalAlign=middle;spacing=0;fontFamily=Microsoft YaHei;fontSize=27;fontColor=#243447;fontStyle=1;strokeColor=none;fillColor=none;" vertex="1" parent="writing_graph">
+          <mxGeometry x="28" y="14" width="240" height="42" as="geometry" />
+        </mxCell>
+        <mxCell id="writing_graph_name" value="writing_graph" style="text;html=1;align=left;verticalAlign=middle;spacing=0;fontFamily=Consolas;fontSize=23;fontColor=#215d9f;fontStyle=1;strokeColor=none;fillColor=none;" vertex="1" parent="writing_graph">
+          <mxGeometry x="260" y="14" width="250" height="42" as="geometry" />
+        </mxCell>
+        <mxCell id="writing_graph_note" value="补证和改稿都要重新核查，批准后锁定稿件版本。" style="text;html=1;align=left;verticalAlign=middle;spacing=0;fontFamily=Microsoft YaHei;fontSize=19;fontColor=#45596c;fontStyle=0;strokeColor=none;fillColor=none;" vertex="1" parent="writing_graph">
+          <mxGeometry x="545" y="14" width="799" height="42" as="geometry" />
+        </mxCell>
+        <mxCell id="prepare_sources" value="&lt;b&gt;整理资料&lt;/b&gt;&lt;br&gt;&lt;span style=&quot;font-family:Consolas;font-size:19px;font-weight:bold;&quot;&gt;prepare_sources&lt;/span&gt;&lt;br&gt;&lt;span style=&quot;font-family:Consolas;color:#45596c;font-size:16px;&quot;&gt;nodes/evidence.py&lt;/span&gt;" style="rounded=1;arcSize=12;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;strokeWidth=2;fontFamily=Microsoft YaHei;fontSize=22;spacing=0;fillColor=#c1e1fa;strokeColor=#3979bd;fontColor=#215d9f;" vertex="1" parent="writing_graph">
+          <mxGeometry x="30" y="90" width="238" height="108" as="geometry" />
+        </mxCell>
+        <mxCell id="write_draft" value="&lt;b&gt;写初稿&lt;/b&gt;&lt;br&gt;&lt;span style=&quot;font-family:Consolas;font-size:19px;font-weight:bold;&quot;&gt;write_draft&lt;/span&gt;&lt;br&gt;&lt;span style=&quot;font-family:Consolas;color:#45596c;font-size:16px;&quot;&gt;nodes/writing.py&lt;/span&gt;" style="rounded=1;arcSize=12;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;strokeWidth=2;fontFamily=Microsoft YaHei;fontSize=22;spacing=0;fillColor=#c1e1fa;strokeColor=#3979bd;fontColor=#215d9f;" vertex="1" parent="writing_graph">
+          <mxGeometry x="296" y="90" width="238" height="108" as="geometry" />
+        </mxCell>
+        <mxCell id="verify_draft" value="&lt;b&gt;证据核查&lt;/b&gt;&lt;br&gt;&lt;span style=&quot;font-family:Consolas;font-size:19px;font-weight:bold;&quot;&gt;verify_draft&lt;/span&gt;&lt;br&gt;&lt;span style=&quot;font-family:Consolas;color:#45596c;font-size:16px;&quot;&gt;nodes/evidence.py&lt;/span&gt;" style="rounded=1;arcSize=12;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;strokeWidth=2;fontFamily=Microsoft YaHei;fontSize=22;spacing=0;fillColor=#c1e1fa;strokeColor=#3979bd;fontColor=#215d9f;" vertex="1" parent="writing_graph">
+          <mxGeometry x="562" y="90" width="238" height="108" as="geometry" />
+        </mxCell>
+        <mxCell id="review_draft" value="&lt;b&gt;人工审稿&lt;/b&gt;&lt;br&gt;&lt;span style=&quot;font-family:Consolas;font-size:19px;font-weight:bold;&quot;&gt;review_draft&lt;/span&gt;&lt;br&gt;&lt;span style=&quot;font-family:Consolas;color:#45596c;font-size:16px;&quot;&gt;nodes/review.py&lt;/span&gt;" style="rounded=1;arcSize=12;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;strokeWidth=2;fontFamily=Microsoft YaHei;fontSize=22;spacing=0;fillColor=#f9d0cd;strokeColor=#be4b43;fontColor=#a83430;" vertex="1" parent="writing_graph">
+          <mxGeometry x="828" y="90" width="238" height="108" as="geometry" />
+        </mxCell>
+        <mxCell id="approve_version" value="&lt;b&gt;锁定已审版本&lt;/b&gt;&lt;br&gt;&lt;span style=&quot;font-family:Consolas;font-size:19px;font-weight:bold;&quot;&gt;approve_version&lt;/span&gt;&lt;br&gt;&lt;span style=&quot;font-family:Consolas;color:#45596c;font-size:16px;&quot;&gt;nodes/review.py&lt;/span&gt;" style="rounded=1;arcSize=12;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;strokeWidth=2;fontFamily=Microsoft YaHei;fontSize=22;spacing=0;fillColor=#c1e1fa;strokeColor=#3979bd;fontColor=#215d9f;" vertex="1" parent="writing_graph">
+          <mxGeometry x="1094" y="90" width="238" height="108" as="geometry" />
+        </mxCell>
+        <mxCell id="update_sources" value="&lt;b&gt;更新资料集&lt;/b&gt;&lt;br&gt;&lt;span style=&quot;font-family:Consolas;font-size:19px;font-weight:bold;&quot;&gt;update_sources&lt;/span&gt;&lt;br&gt;&lt;span style=&quot;font-family:Consolas;color:#45596c;font-size:16px;&quot;&gt;nodes/evidence.py&lt;/span&gt;" style="rounded=1;arcSize=12;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;strokeWidth=2;fontFamily=Microsoft YaHei;fontSize=22;spacing=0;fillColor=#c1e1fa;strokeColor=#3979bd;fontColor=#215d9f;" vertex="1" parent="writing_graph">
+          <mxGeometry x="564" y="275" width="234" height="102" as="geometry" />
+        </mxCell>
+        <mxCell id="revise_draft" value="&lt;b&gt;按意见改稿&lt;/b&gt;&lt;br&gt;&lt;span style=&quot;font-family:Consolas;font-size:19px;font-weight:bold;&quot;&gt;revise_draft&lt;/span&gt;&lt;br&gt;&lt;span style=&quot;font-family:Consolas;color:#45596c;font-size:16px;&quot;&gt;nodes/writing.py&lt;/span&gt;" style="rounded=1;arcSize=12;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;strokeWidth=2;fontFamily=Microsoft YaHei;fontSize=22;spacing=0;fillColor=#c1e1fa;strokeColor=#3979bd;fontColor=#215d9f;" vertex="1" parent="writing_graph">
+          <mxGeometry x="1096" y="275" width="234" height="102" as="geometry" />
+        </mxCell>
+        <mxCell id="edge_prepare_sources_write_draft" style="edgeStyle=none;rounded=0;html=1;endArrow=block;endFill=1;endSize=10;strokeWidth=3;strokeColor=#516a84;exitX=1;exitY=0.5;entryX=0;entryY=0.5;" source="prepare_sources" target="write_draft" edge="1" parent="writing_graph">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="edge_write_draft_verify_draft" style="edgeStyle=none;rounded=0;html=1;endArrow=block;endFill=1;endSize=10;strokeWidth=3;strokeColor=#516a84;exitX=1;exitY=0.5;entryX=0;entryY=0.5;" source="write_draft" target="verify_draft" edge="1" parent="writing_graph">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="edge_verify_draft_review_draft" style="edgeStyle=none;rounded=0;html=1;endArrow=block;endFill=1;endSize=10;strokeWidth=3;strokeColor=#516a84;exitX=1;exitY=0.5;entryX=0;entryY=0.5;" source="verify_draft" target="review_draft" edge="1" parent="writing_graph">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="edge_review_draft_approve_version" style="edgeStyle=none;rounded=0;html=1;endArrow=block;endFill=1;endSize=10;strokeWidth=3;strokeColor=#516a84;exitX=1;exitY=0.5;entryX=0;entryY=0.5;" source="review_draft" target="approve_version" edge="1" parent="writing_graph">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="approve" value="批准" style="text;html=1;align=center;verticalAlign=middle;spacing=0;fontFamily=Microsoft YaHei;fontSize=19;fontColor=#a83430;fontStyle=0;strokeColor=none;fillColor=#f6f9fc;" vertex="1" parent="writing_graph">
+          <mxGeometry x="1046.0" y="53" width="68" height="32" as="geometry" />
+        </mxCell>
+        <mxCell id="edge_review_draft_update_sources" style="edgeStyle=none;rounded=0;html=1;endArrow=block;endFill=1;endSize=10;strokeWidth=3;strokeColor=#516a84;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" source="review_draft" target="update_sources" edge="1" parent="writing_graph">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="947" y="234" />
+              <mxPoint x="681" y="234" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="edge_review_draft_revise_draft" style="edgeStyle=none;rounded=0;html=1;endArrow=block;endFill=1;endSize=10;strokeWidth=3;strokeColor=#516a84;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" source="review_draft" target="revise_draft" edge="1" parent="writing_graph">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="947" y="234" />
+              <mxPoint x="1213" y="234" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="supplement" value="补证" style="text;html=1;align=center;verticalAlign=middle;spacing=0;fontFamily=Microsoft YaHei;fontSize=19;fontColor=#a83430;fontStyle=0;strokeColor=none;fillColor=#f6f9fc;" vertex="1" parent="writing_graph">
+          <mxGeometry x="762.0" y="218" width="78" height="32" as="geometry" />
+        </mxCell>
+        <mxCell id="revise" value="退回改稿" style="text;html=1;align=center;verticalAlign=middle;spacing=0;fontFamily=Microsoft YaHei;fontSize=19;fontColor=#a83430;fontStyle=0;strokeColor=none;fillColor=#f6f9fc;" vertex="1" parent="writing_graph">
+          <mxGeometry x="1041.0" y="218" width="106" height="32" as="geometry" />
+        </mxCell>
+        <mxCell id="edge_update_sources_verify_draft" style="edgeStyle=none;rounded=0;html=1;endArrow=block;endFill=1;endSize=10;strokeWidth=3;strokeColor=#516a84;exitX=0;exitY=0.5;entryX=0.25;entryY=1;" source="update_sources" target="verify_draft" edge="1" parent="writing_graph">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="512" y="326" />
+              <mxPoint x="512" y="246" />
+              <mxPoint x="621.5" y="246" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="edge_revise_draft_verify_draft" style="edgeStyle=none;rounded=0;html=1;endArrow=block;endFill=1;endSize=10;strokeWidth=3;strokeColor=#516a84;exitX=0.5;exitY=1;entryX=0.25;entryY=1;" source="revise_draft" target="verify_draft" edge="1" parent="writing_graph">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1213" y="394" />
+              <mxPoint x="512" y="394" />
+              <mxPoint x="512" y="246" />
+              <mxPoint x="621.5" y="246" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="verify_again" value="重新核查" style="text;html=1;align=center;verticalAlign=middle;spacing=0;fontFamily=Microsoft YaHei;fontSize=19;fontColor=#a83430;fontStyle=0;strokeColor=none;fillColor=#f6f9fc;" vertex="1" parent="writing_graph">
+          <mxGeometry x="826.0" y="378" width="116" height="32" as="geometry" />
+        </mxCell>
+        <mxCell id="outputs_graph" value="" style="group;container=1;collapsible=0;" vertex="1" parent="1">
+          <mxGeometry x="40" y="676" width="1364" height="430" as="geometry" />
+        </mxCell>
+        <mxCell id="outputs_graph_bg" value="" style="rounded=1;arcSize=8;fillColor=#f6f9fc;strokeColor=#c3d1df;strokeWidth=2;connectable=0;" vertex="1" parent="outputs_graph">
+          <mxGeometry x="0" y="0" width="1364" height="430" as="geometry" />
+        </mxCell>
+        <mxCell id="outputs_graph_title" value="双渠道 · 5 个节点" style="text;html=1;align=left;verticalAlign=middle;spacing=0;fontFamily=Microsoft YaHei;fontSize=27;fontColor=#243447;fontStyle=1;strokeColor=none;fillColor=none;" vertex="1" parent="outputs_graph">
+          <mxGeometry x="28" y="14" width="240" height="42" as="geometry" />
+        </mxCell>
+        <mxCell id="outputs_graph_name" value="outputs_graph" style="text;html=1;align=left;verticalAlign=middle;spacing=0;fontFamily=Consolas;fontSize=23;fontColor=#215d9f;fontStyle=1;strokeColor=none;fillColor=none;" vertex="1" parent="outputs_graph">
+          <mxGeometry x="260" y="14" width="250" height="42" as="geometry" />
+        </mxCell>
+        <mxCell id="outputs_graph_note" value="两个渠道并行制作，下一步只汇总一次。" style="text;html=1;align=left;verticalAlign=middle;spacing=0;fontFamily=Microsoft YaHei;fontSize=19;fontColor=#45596c;fontStyle=0;strokeColor=none;fillColor=none;" vertex="1" parent="outputs_graph">
+          <mxGeometry x="545" y="14" width="799" height="42" as="geometry" />
+        </mxCell>
+        <mxCell id="build_xhs" value="&lt;b&gt;制作小红书图文&lt;/b&gt;&lt;br&gt;&lt;span style=&quot;font-family:Consolas;font-size:19px;font-weight:bold;&quot;&gt;build_xhs&lt;/span&gt;&lt;br&gt;&lt;span style=&quot;font-family:Consolas;color:#45596c;font-size:16px;&quot;&gt;nodes/outputs.py&lt;/span&gt;" style="rounded=1;arcSize=12;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;strokeWidth=2;fontFamily=Microsoft YaHei;fontSize=22;spacing=0;fillColor=#c1e1fa;strokeColor=#3979bd;fontColor=#215d9f;" vertex="1" parent="outputs_graph">
+          <mxGeometry x="72" y="83" width="252" height="106" as="geometry" />
+        </mxCell>
+        <mxCell id="build_wechat" value="&lt;b&gt;排版公众号文章&lt;/b&gt;&lt;br&gt;&lt;span style=&quot;font-family:Consolas;font-size:19px;font-weight:bold;&quot;&gt;build_wechat&lt;/span&gt;&lt;br&gt;&lt;span style=&quot;font-family:Consolas;color:#45596c;font-size:16px;&quot;&gt;nodes/outputs.py&lt;/span&gt;" style="rounded=1;arcSize=12;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;strokeWidth=2;fontFamily=Microsoft YaHei;fontSize=22;spacing=0;fillColor=#c1e1fa;strokeColor=#3979bd;fontColor=#215d9f;" vertex="1" parent="outputs_graph">
+          <mxGeometry x="72" y="267" width="252" height="106" as="geometry" />
+        </mxCell>
+        <mxCell id="collect_outputs" value="&lt;b&gt;汇总双渠道成品&lt;/b&gt;&lt;br&gt;&lt;span style=&quot;font-family:Consolas;font-size:19px;font-weight:bold;&quot;&gt;collect_outputs&lt;/span&gt;&lt;br&gt;&lt;span style=&quot;font-family:Consolas;color:#45596c;font-size:16px;&quot;&gt;nodes/outputs.py&lt;/span&gt;" style="rounded=1;arcSize=12;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;strokeWidth=2;fontFamily=Microsoft YaHei;fontSize=22;spacing=0;fillColor=#c1e1fa;strokeColor=#3979bd;fontColor=#215d9f;" vertex="1" parent="outputs_graph">
+          <mxGeometry x="432" y="175" width="246" height="106" as="geometry" />
+        </mxCell>
+        <mxCell id="await_retry" value="&lt;b&gt;人工确认重试&lt;/b&gt;&lt;br&gt;&lt;span style=&quot;font-family:Consolas;font-size:19px;font-weight:bold;&quot;&gt;await_retry&lt;/span&gt;&lt;br&gt;&lt;span style=&quot;font-family:Consolas;color:#45596c;font-size:16px;&quot;&gt;nodes/outputs.py&lt;/span&gt;" style="rounded=1;arcSize=12;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;strokeWidth=2;fontFamily=Microsoft YaHei;fontSize=22;spacing=0;fillColor=#f9d0cd;strokeColor=#be4b43;fontColor=#a83430;" vertex="1" parent="outputs_graph">
+          <mxGeometry x="784" y="175" width="230" height="106" as="geometry" />
+        </mxCell>
+        <mxCell id="repair_outputs" value="&lt;b&gt;仅修复失败项&lt;/b&gt;&lt;br&gt;&lt;span style=&quot;font-family:Consolas;font-size:19px;font-weight:bold;&quot;&gt;repair_outputs&lt;/span&gt;&lt;br&gt;&lt;span style=&quot;font-family:Consolas;color:#45596c;font-size:16px;&quot;&gt;nodes/outputs.py&lt;/span&gt;" style="rounded=1;arcSize=12;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;strokeWidth=2;fontFamily=Microsoft YaHei;fontSize=22;spacing=0;fillColor=#c1e1fa;strokeColor=#3979bd;fontColor=#215d9f;" vertex="1" parent="outputs_graph">
+          <mxGeometry x="1098" y="175" width="230" height="106" as="geometry" />
+        </mxCell>
+        <mxCell id="edge_build_xhs_collect_outputs" style="edgeStyle=none;rounded=0;html=1;endArrow=block;endFill=1;endSize=10;strokeWidth=3;strokeColor=#516a84;exitX=1;exitY=0.5;entryX=0;entryY=0.25;" source="build_xhs" target="collect_outputs" edge="1" parent="outputs_graph">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="374" y="136" />
+              <mxPoint x="374" y="201.5" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="edge_build_wechat_collect_outputs" style="edgeStyle=none;rounded=0;html=1;endArrow=block;endFill=1;endSize=10;strokeWidth=3;strokeColor=#516a84;exitX=1;exitY=0.5;entryX=0;entryY=0.75;" source="build_wechat" target="collect_outputs" edge="1" parent="outputs_graph">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="374" y="320" />
+              <mxPoint x="374" y="254.5" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="edge_collect_outputs_await_retry" style="edgeStyle=none;rounded=0;html=1;endArrow=block;endFill=1;endSize=10;strokeWidth=3;strokeColor=#516a84;exitX=1;exitY=0.5;entryX=0;entryY=0.5;" source="collect_outputs" target="await_retry" edge="1" parent="outputs_graph">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="edge_await_retry_repair_outputs" style="edgeStyle=none;rounded=0;html=1;endArrow=block;endFill=1;endSize=10;strokeWidth=3;strokeColor=#516a84;exitX=1;exitY=0.5;entryX=0;entryY=0.5;" source="await_retry" target="repair_outputs" edge="1" parent="outputs_graph">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="failed" value="有失败项" style="text;html=1;align=center;verticalAlign=middle;spacing=0;fontFamily=Microsoft YaHei;fontSize=19;fontColor=#a83430;fontStyle=0;strokeColor=none;fillColor=#f6f9fc;" vertex="1" parent="outputs_graph">
+          <mxGeometry x="680.0" y="185" width="102" height="32" as="geometry" />
+        </mxCell>
+        <mxCell id="retry" value="确认" style="text;html=1;align=center;verticalAlign=middle;spacing=0;fontFamily=Microsoft YaHei;fontSize=19;fontColor=#a83430;fontStyle=0;strokeColor=none;fillColor=#f6f9fc;" vertex="1" parent="outputs_graph">
+          <mxGeometry x="1023.0" y="185" width="66" height="32" as="geometry" />
+        </mxCell>
+        <mxCell id="edge_repair_outputs_collect_outputs" style="edgeStyle=none;rounded=0;html=1;endArrow=block;endFill=1;endSize=10;strokeWidth=3;strokeColor=#516a84;exitX=0.5;exitY=1;entryX=0.5;entryY=1;" source="repair_outputs" target="collect_outputs" edge="1" parent="outputs_graph">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1213" y="369" />
+              <mxPoint x="555" y="369" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="collect_again" value="重新汇总" style="text;html=1;align=center;verticalAlign=middle;spacing=0;fontFamily=Microsoft YaHei;fontSize=19;fontColor=#a83430;fontStyle=0;strokeColor=none;fillColor=#f6f9fc;" vertex="1" parent="outputs_graph">
+          <mxGeometry x="824.0" y="353" width="120" height="32" as="geometry" />
+        </mxCell>
+        <mxCell id="outputs_exit" value="两份成品均就绪且来源版本一致时，主图进入发布。" style="text;html=1;align=left;verticalAlign=middle;spacing=0;fontFamily=Microsoft YaHei;fontSize=21;fontColor=#45596c;fontStyle=0;strokeColor=none;fillColor=none;" vertex="1" parent="outputs_graph">
+          <mxGeometry x="421" y="88" width="899" height="49" as="geometry" />
+        </mxCell>
+        <mxCell id="release_graph" value="" style="group;container=1;collapsible=0;" vertex="1" parent="1">
+          <mxGeometry x="1440" y="676" width="680" height="430" as="geometry" />
+        </mxCell>
+        <mxCell id="release_graph_bg" value="" style="rounded=1;arcSize=8;fillColor=#f6f9fc;strokeColor=#c3d1df;strokeWidth=2;connectable=0;" vertex="1" parent="release_graph">
+          <mxGeometry x="0" y="0" width="680" height="430" as="geometry" />
+        </mxCell>
+        <mxCell id="release_graph_title" value="发布 · 2 个节点" style="text;html=1;align=left;verticalAlign=middle;spacing=0;fontFamily=Microsoft YaHei;fontSize=27;fontColor=#243447;fontStyle=1;strokeColor=none;fillColor=none;" vertex="1" parent="release_graph">
+          <mxGeometry x="28" y="14" width="240" height="42" as="geometry" />
+        </mxCell>
+        <mxCell id="release_graph_name" value="release_graph" style="text;html=1;align=left;verticalAlign=middle;spacing=0;fontFamily=Consolas;fontSize=23;fontColor=#215d9f;fontStyle=1;strokeColor=none;fillColor=none;" vertex="1" parent="release_graph">
+          <mxGeometry x="260" y="14" width="250" height="42" as="geometry" />
+        </mxCell>
+        <mxCell id="prepare_preview" value="&lt;b&gt;准备双渠道预览&lt;/b&gt;&lt;br&gt;&lt;span style=&quot;font-family:Consolas;font-size:19px;font-weight:bold;&quot;&gt;prepare_preview&lt;/span&gt;&lt;br&gt;&lt;span style=&quot;font-family:Consolas;color:#45596c;font-size:16px;&quot;&gt;nodes/publishing.py&lt;/span&gt;" style="rounded=1;arcSize=12;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;strokeWidth=2;fontFamily=Microsoft YaHei;fontSize=22;spacing=0;fillColor=#c1e1fa;strokeColor=#3979bd;fontColor=#215d9f;" vertex="1" parent="release_graph">
+          <mxGeometry x="38" y="141" width="251" height="114" as="geometry" />
+        </mxCell>
+        <mxCell id="review_release" value="&lt;b&gt;确认并登记发布&lt;/b&gt;&lt;br&gt;&lt;span style=&quot;font-family:Consolas;font-size:19px;font-weight:bold;&quot;&gt;review_release&lt;/span&gt;&lt;br&gt;&lt;span style=&quot;font-family:Consolas;color:#45596c;font-size:16px;&quot;&gt;nodes/publishing.py&lt;/span&gt;" style="rounded=1;arcSize=12;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;strokeWidth=2;fontFamily=Microsoft YaHei;fontSize=22;spacing=0;fillColor=#f9d0cd;strokeColor=#be4b43;fontColor=#a83430;" vertex="1" parent="release_graph">
+          <mxGeometry x="391" y="141" width="251" height="114" as="geometry" />
+        </mxCell>
+        <mxCell id="edge_prepare_preview_review_release" style="edgeStyle=none;rounded=0;html=1;endArrow=block;endFill=1;endSize=10;strokeWidth=3;strokeColor=#516a84;exitX=1;exitY=0.5;entryX=0;entryY=0.5;" source="prepare_preview" target="review_release" edge="1" parent="release_graph">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="release_info" value="确认发布方式并登记记录后，工作流结束。" style="text;html=1;align=center;verticalAlign=middle;spacing=0;fontFamily=Microsoft YaHei;fontSize=21;fontColor=#45596c;fontStyle=0;strokeColor=none;fillColor=none;" vertex="1" parent="release_graph">
+          <mxGeometry x="30" y="290" width="620" height="40" as="geometry" />
+        </mxCell>
+        <mxCell id="release_out" value="手动导出和自动发布由图外服务执行。" style="text;html=1;align=center;verticalAlign=middle;spacing=0;fontFamily=Microsoft YaHei;fontSize=20;fontColor=#45596c;fontStyle=0;strokeColor=none;fillColor=none;" vertex="1" parent="release_graph">
+          <mxGeometry x="30" y="334" width="620" height="40" as="geometry" />
+        </mxCell>
+        <mxCell id="resume_title" value="恢复与回滚" style="text;html=1;align=left;verticalAlign=middle;spacing=0;fontFamily=Microsoft YaHei;fontSize=25;fontColor=#243447;fontStyle=1;strokeColor=none;fillColor=none;" vertex="1" parent="1">
+          <mxGeometry x="40" y="1133" width="220" height="44" as="geometry" />
+        </mxCell>
+        <mxCell id="resume_text" value="原线程恢复时，执行器读取暂停子图的待办，核对编号后向主图提交决定。" style="text;html=1;align=left;verticalAlign=middle;spacing=0;fontFamily=Microsoft YaHei;fontSize=21;fontColor=#45596c;fontStyle=0;strokeColor=none;fillColor=none;" vertex="1" parent="1">
+          <mxGeometry x="282" y="1133" width="1800" height="44" as="geometry" />
+        </mxCell>
+        <mxCell id="rollback" value="回滚使用新线程，按待办类型直接进入选题、审稿、重试或发布确认节点。" style="text;html=1;align=left;verticalAlign=middle;spacing=0;fontFamily=Microsoft YaHei;fontSize=21;fontColor=#45596c;fontStyle=0;strokeColor=none;fillColor=none;" vertex="1" parent="1">
+          <mxGeometry x="282" y="1181" width="1800" height="40" as="geometry" />
+        </mxCell>
+        <mxCell id="preview" value="重新预览从 prepare_preview 开始。回到手动导出时，review_release 按已有计划重新登记。" style="text;html=1;align=left;verticalAlign=middle;spacing=0;fontFamily=Microsoft YaHei;fontSize=21;fontColor=#45596c;fontStyle=0;strokeColor=none;fillColor=none;" vertex="1" parent="1">
+          <mxGeometry x="282" y="1226" width="1800" height="40" as="geometry" />
+        </mxCell>
+        <mxCell id="source" value="节点文件路径相对于 server/app/core/。" style="text;html=1;align=left;verticalAlign=middle;spacing=0;fontFamily=Microsoft YaHei;fontSize=17;fontColor=#45596c;fontStyle=0;strokeColor=none;fillColor=none;" vertex="1" parent="1">
+          <mxGeometry x="40" y="1277" width="820" height="34" as="geometry" />
+        </mxCell>
+        <mxCell id="source_file" value="server/app/core/graph.py" style="text;html=1;align=center;verticalAlign=middle;spacing=0;fontFamily=Consolas;fontSize=17;fontColor=#45596c;fontStyle=0;strokeColor=none;fillColor=none;" vertex="1" parent="1">
+          <mxGeometry x="1740" y="1277" width="380" height="34" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

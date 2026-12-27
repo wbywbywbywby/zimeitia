@@ -35,7 +35,7 @@ async def test_rollback_five_stages(client, runtime):
             assert state["rollback_stages"] == ["brief"]
             assert not await runtime.services.topics.list_batches(project_id)
             break
-        graph = await runtime.graph.aget_state(runtime.runner.config(state["thread_id"]))
+        graph = await runtime.runner.get_state(runtime.runner.config(state["thread_id"]))
         if stage != "publications":
             assert graph.values["pending_action"]["id"] == state["pending_action"]["id"]
         publications = await runtime.services.publishing.list_publications(project_id)
