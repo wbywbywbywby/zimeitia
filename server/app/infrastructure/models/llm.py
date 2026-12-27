@@ -7,6 +7,7 @@ LocalLLM 用固定文案和模板完成离线演示。OpenAICompatibleLLM 使用
 
 import json
 import re
+from time import monotonic
 from typing import Any, Protocol
 
 import httpx
@@ -15,7 +16,7 @@ from app.config import Settings
 from app.core import prompts
 from app.core.clinical import HEALTH_TOPIC, strip_generic_advice
 from app.core.errors import DomainError
-from app.core.usage import record_usage
+from app.core.usage import record_usage, stream_preview
 
 
 def compact_summary(text: str, limit: int = 108) -> str:
@@ -236,6 +237,37 @@ class OpenAICompatibleLLM:
         """关闭连接池或外部客户端并释放资源。"""
         await self.client.aclose()
 
+    async def _read_stream(self, response: httpx.Response) -> str:
+        """只展示正文增量，完整 JSON 留给原有校验逻辑。"""
+        preview = stream_preview.get()
+        text = ""
+        usage = None
+        next_update = 0
+        try:
+            async for line in response.aiter_lines():
+                if not line.startswith("data:"):
+                    continue
+                event = line[5:].strip()
+                if event == "[DONE]":
+                    break
+                chunk = json.loads(event)
+                if chunk.get("usage"):
+                    usage = chunk["usage"]
+                if not chunk.get("choices"):
+                    continue
+                choice = chunk["choices"][0]
+                if choice.get("finish_reason") == "length":
+                    raise DomainError("llm_truncated", "文字模型输出超出长度限制，请缩短创作要求", status_code=502)
+                text += choice["delta"].get("content") or ""
+                if preview and text and monotonic() >= next_update:
+                    await preview(text)
+                    next_update = monotonic() + 0.3
+            record_usage({"usage": usage})
+            return text
+        finally:
+            if preview and next_update:
+                await preview("")
+
     async def _generate_json(self, task: str, payload: dict[str, Any]) -> Any:
         """
         把通用编辑规则、任务要求和输入发送给模型，解析响应中的 JSON。
@@ -252,6 +284,8 @@ class OpenAICompatibleLLM:
         payload = {**payload, "brief": {key: brief[key] for key in fields if key in brief}}
         request = {
             "model": self.model,
+            "stream": True,
+            "stream_options": {"include_usage": True},
             "temperature": 0 if self.deepseek else 0.4,
             "response_format": {"type": "json_object"},
             "messages": [
@@ -264,36 +298,40 @@ class OpenAICompatibleLLM:
             request["thinking"] = {"type": "disabled"}
             request["max_tokens"] = 8192
         try:
-            response = await self.client.post(
-                f"{self.base_url}/chat/completions",
+            async with self.client.stream(
+                "POST", f"{self.base_url}/chat/completions",
                 headers={"Authorization": f"Bearer {self.api_key}"},
                 json=request,
-            )
+            ) as response:
+                response.raise_for_status()
+                if "application/json" in response.headers.get("content-type", ""):
+                    # 兼容忽略 stream 参数的接口。
+                    await response.aread()
+                    data = response.json()
+                    record_usage(data)
+                    choice = data["choices"][0]
+                    if choice.get("finish_reason") == "length":
+                        raise DomainError("llm_truncated", "文字模型输出超出长度限制，请缩短创作要求", status_code=502)
+                    text = choice["message"]["content"]
+                else:
+                    text = await self._read_stream(response)
+            result = json.loads(text)
+            if not isinstance(result, dict):
+                raise ValueError("expected JSON object")
+            return result
         except httpx.TimeoutException:
             raise DomainError("llm_timeout", "文字模型请求超时，请稍后重试", status_code=504) from None
-        except httpx.HTTPError:
-            raise DomainError("llm_unreachable", "无法连接文字模型接口，请检查网络和接口地址", status_code=502) from None
-
-        if not response.is_success:
+        except httpx.HTTPStatusError as exc:
             # 错误信息会写入任务记录，只保留状态码和可操作的说明。
             message = {
                 401: "请检查 LLM_API_KEY",
                 402: "请检查模型账户余额",
                 403: "请检查模型访问权限",
                 429: "请求过于频繁，请稍后重试",
-            }.get(response.status_code, "请检查模型名称和接口配置")
-            raise DomainError("llm_api_error", f"文字模型返回 HTTP {response.status_code}，{message}", status_code=502)
-
-        try:
-            data = response.json()
-            record_usage(data)
-            choice = data["choices"][0]
-            if choice.get("finish_reason") == "length":
-                raise DomainError("llm_truncated", "文字模型输出超出长度限制，请缩短创作要求", status_code=502)
-            result = json.loads(choice["message"]["content"])
-            if not isinstance(result, dict):
-                raise ValueError("expected JSON object")
-            return result
+            }.get(exc.response.status_code, "请检查模型名称和接口配置")
+            raise DomainError("llm_api_error", f"文字模型返回 HTTP {exc.response.status_code}，{message}", status_code=502) from None
+        except httpx.HTTPError:
+            raise DomainError("llm_unreachable", "无法连接文字模型接口，请检查网络和接口地址", status_code=502) from None
         except (KeyError, IndexError, TypeError, ValueError, AttributeError):
             raise DomainError("llm_invalid_response", "文字模型未返回有效的 JSON 内容", status_code=502) from None
 

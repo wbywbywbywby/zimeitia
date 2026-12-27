@@ -152,7 +152,7 @@ class ProjectService:
             用于进度查询的项目字典，包括当前可执行的操作。
         """
         project = await self.db.fetch_one(
-            "SELECT p.*, b.name AS brand_name, w.thread_id, w.status AS workflow_status, w.last_error, w.node_stats "
+            "SELECT p.*, b.name AS brand_name, w.thread_id, w.status AS workflow_status, w.last_error, w.node_stats, w.stream_text "
             "FROM projects p JOIN brands b ON b.id = p.brand_id JOIN workflow_runs w ON w.project_id = p.id WHERE p.id = %s",
             (project_id,),
         )

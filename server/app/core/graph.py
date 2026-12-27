@@ -18,7 +18,7 @@ from app.core.nodes import evidence, outputs, publishing, review, topics, writin
 from app.core.rollback import save_stage
 from app.core.services.container import Services
 from app.core.state import AgentState
-from app.core.usage import token_counts
+from app.core.usage import stream_preview, token_counts
 
 
 # 节点名称供边和检查点引用。右侧是 nodes/ 中的实际处理函数。
@@ -98,6 +98,13 @@ def build_graph(services: Services, checkpointer: BaseCheckpointSaver):
             # 等待节点的上游已将项目标记为等待人工决定。此时写入 running 会覆盖待办状态。
             if _name not in WAITING_NODES.values():
                 await services.projects.mark_stage(state["project_id"], _name)
+            async def preview(text: str) -> None:
+                await services.db.execute(
+                    "UPDATE workflow_runs SET stream_text = %s WHERE project_id = %s",
+                    (text, state["project_id"]),
+                )
+
+            preview_context = stream_preview.set(preview)
             counts = []
             context = token_counts.set(counts)
             started = perf_counter()
@@ -109,6 +116,7 @@ def build_graph(services: Services, checkpointer: BaseCheckpointSaver):
                 paused = True
                 raise
             finally:
+                stream_preview.reset(preview_context)
                 token_counts.reset(context)
                 if not paused:
                     stats = {

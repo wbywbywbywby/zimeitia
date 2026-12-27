@@ -19,7 +19,7 @@ def test_blank_key_uses_local_model():
 
 
 @pytest.mark.asyncio
-async def test_text_flow_with_deepseek(runtime, monkeypatch):
+async def test_text_flow_with_deepseek(runtime, client, monkeypatch):
     requests = []
     tasks = []
 
@@ -29,6 +29,7 @@ async def test_text_flow_with_deepseek(runtime, monkeypatch):
         payload = json.loads(request.content)
         assert payload["model"] == "deepseek-flash"
         assert payload["temperature"] == 0
+        assert payload["stream"] and payload["stream_options"]["include_usage"]
         assert payload["thinking"] == {"type": "disabled"}
         assert payload["response_format"] == {"type": "json_object"}
         envelope = json.loads(payload["messages"][1]["content"])
@@ -44,10 +45,17 @@ async def test_text_flow_with_deepseek(runtime, monkeypatch):
             result = {"title": "猫咪出行", "body": "# 猫咪出行\n\n## 准备\n\n带上软垫。\n\n## 途中\n\n保持平稳。建议咨询专业人士。本文仅供参考。",
                       "claims": [{"id": "claim-1", "text": "带上软垫。", "risk": "medical"},
                                  {"id": "claim-2", "text": "建议咨询专业人士。", "risk": "medical"}]}
-        return httpx.Response(200, json={
-            "choices": [{"message": {"content": json.dumps(result)}}],
-            "usage": {"prompt_tokens": 20, "completion_tokens": 10, "total_tokens": 30},
-        })
+        async def events():
+            text = json.dumps(result, ensure_ascii=False)
+            for part in (text[:24], text[24:]):
+                chunk = {"choices": [{"delta": {"content": part}}]}
+                yield f"data: {json.dumps(chunk)}\n\n".encode()
+                if part == text[:24] and "batch_no" in data:
+                    progress = await client.get(f"/api/v1/projects/{project_id}")
+                    assert progress.json()["stream_text"] == part
+            yield b'data: {"choices":[],"usage":{"total_tokens":30}}\n\ndata: [DONE]\n\n'
+
+        return httpx.Response(200, content=events(), headers={"content-type": "text/event-stream"})
 
     model = make_deepseek_model()
     await model.client.aclose()
@@ -56,9 +64,10 @@ async def test_text_flow_with_deepseek(runtime, monkeypatch):
     monkeypatch.setattr(runtime.services.manuscripts, "llm", model)
     try:
         project = await runtime.services.projects.create(TEST_BRIEF, "测试品牌")
-        await drain_worker(runtime)
         project_id = project["project_id"]
+        await drain_worker(runtime)
         state = await runtime.services.projects.get(project_id)
+        assert state["stream_text"] == ""
         assert state["status"] == "awaiting_decision", state.get("last_error")
         assert [(run["node"], run["tokens"]) for run in state["node_stats"]] == [("propose_topics", 30)]
         batch = (await runtime.services.topics.list_batches(project_id))[0]

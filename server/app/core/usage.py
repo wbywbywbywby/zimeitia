@@ -1,8 +1,10 @@
 """每次节点执行独立收集用量，节点内并发的模型调用共享同一份列表。"""
 
+from collections.abc import Awaitable, Callable
 from contextvars import ContextVar
 
 token_counts = ContextVar[list[int | None] | None]("token_counts", default=None)
+stream_preview = ContextVar[Callable[[str], Awaitable[None]] | None]("stream_preview", default=None)
 
 
 def record_usage(data: dict) -> None:

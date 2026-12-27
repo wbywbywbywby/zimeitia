@@ -1,10 +1,11 @@
 """
 小红书图文包制作。
 
-先规划每张卡片的内容，再校对页码和原文摘录，最后逐页渲染并保存图片。
+先规划每张卡片的内容，再校对页码和原文摘录，最后并发渲染并保存图片。
 失败页记录在 failed_pages，供后续局部重试使用。
 """
 
+import asyncio
 from typing import Any
 
 from psycopg.types.json import Jsonb
@@ -48,7 +49,7 @@ class XiaohongshuService:
         """
         从已审稿件生成小红书图文包。
 
-        先验证稿件版本，随后规划卡片、逐页渲染并登记素材。
+        先验证稿件版本，随后规划卡片、并发渲染并登记素材。
         遇到失败时保留已成功的图片，下一次重试可沿用同版本的成功页。
 
         Args:
@@ -93,23 +94,17 @@ class XiaohongshuService:
             (product_id, project_id, approved_version_id, version_no, Jsonb({"plan": plan}),
              Jsonb({"failed_pages": sorted(errors)} if errors else None)),
         )
-        for page, card in enumerate(cards, 1):
-            if page in errors:
-                continue
-            # 新成品引用旧图片路径和校验值，避免重复生图。
-            if page in batch.reusable:
-                old = batch.reusable[page]
-                await self.db.execute(
-                    "INSERT INTO assets(id, project_id, source_version_id, channel, product_id, page_no, kind, relative_path, sha256, mime_type, status, metadata) "
-                    "VALUES (%s, %s, %s, 'xhs', %s, %s, 'xhs_image', %s, %s, 'image/png', 'ready', %s)",
-                    (new_id("asset"), project_id, approved_version_id, product_id, page, old["relative_path"],
-                     old["sha256"], Jsonb({**old["metadata"], "reused_from_asset_id": old["id"]})),
-                )
-                continue
+
+        async def save_page(page: int, card: dict[str, Any]) -> None:
             try:
-                content, metadata = await batch.render(self.renderer, card)
-                relative = f"{brand_id}/{project_id}/{approved_version_id}/xhs/{product_id}/page-{page:02d}.png"
-                checksum = self.storage.write_bytes(relative, content)
+                if page in batch.reusable:
+                    old = batch.reusable[page]
+                    relative, checksum = old["relative_path"], old["sha256"]
+                    metadata = {**old["metadata"], "reused_from_asset_id": old["id"]}
+                else:
+                    content, metadata = await batch.render(self.renderer, card)
+                    relative = f"{brand_id}/{project_id}/{approved_version_id}/xhs/{product_id}/page-{page:02d}.png"
+                    checksum = self.storage.write_bytes(relative, content)
                 await self.db.execute(
                     "INSERT INTO assets(id, project_id, source_version_id, channel, product_id, page_no, kind, relative_path, sha256, mime_type, status, metadata) "
                     "VALUES (%s, %s, %s, 'xhs', %s, %s, 'xhs_image', %s, %s, 'image/png', 'ready', %s)",
@@ -117,6 +112,8 @@ class XiaohongshuService:
                 )
             except Exception as exc:
                 errors[page] = str(exc)
+
+        await asyncio.gather(*(save_page(page, card) for page, card in enumerate(cards, 1) if page not in errors))
         assets = await self.db.fetch_all("SELECT * FROM assets WHERE product_id = %s AND kind = 'xhs_image' ORDER BY page_no", (product_id,))
         ready_pages = {asset["page_no"] for asset in assets}
         for page in range(1, len(cards) + 1):

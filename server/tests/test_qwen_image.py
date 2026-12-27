@@ -1,5 +1,6 @@
 """使用测试图片验证千问配图和失败页重试。"""
 
+import asyncio
 import io
 import json
 
@@ -19,10 +20,11 @@ async def test_qwen_image_retry(runtime, monkeypatch):
     service = runtime.services.xhs
     monkeypatch.setattr(service.renderer, "generator", generator)
     prompts = []
+    second_started = asyncio.Event()
     picture = io.BytesIO()
     Image.new("RGB", (1152, 1536), "purple").save(picture, "PNG")
 
-    def respond(request):
+    async def respond(request):
         if request.method == "GET":
             assert "Authorization" not in request.headers
             return httpx.Response(200, content=picture.getvalue())
@@ -33,7 +35,10 @@ async def test_qwen_image_retry(runtime, monkeypatch):
         assert payload["model"] == "qwen-image-3.0"
         assert payload["size"] == "1152x1536" and payload["watermark"] is False
         prompts.append(payload["prompt"])
-        if len(prompts) == 2:
+        if len(prompts) == 1:
+            await asyncio.wait_for(second_started.wait(), timeout=5)
+        elif len(prompts) == 2:
+            second_started.set()
             return httpx.Response(503, json={"code": "ServiceUnavailable", "request_id": "gen-2"})
         return httpx.Response(200, json={"data": [{"url": "https://images.example.org/card.png"}]})
 
@@ -56,6 +61,7 @@ async def test_qwen_image_retry(runtime, monkeypatch):
         result = await service.build(*args)
         assert result["status"] == "failed"
         assert result["failed_pages"] == [2]
+        assert [asset["page_no"] for asset in result["images"]] == [1, 3, 4, 5]
         assert result["error"]["reasons"]["2"] == "生图请求失败（HTTP 503，错误码 ServiceUnavailable，请求 ID gen-2）"
         assert len(prompts) == 5
         assert "航空箱" in prompts[1] and "准备航空箱。" not in prompts[1]

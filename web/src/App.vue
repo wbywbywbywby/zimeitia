@@ -22,6 +22,12 @@ const listLoading = ref(false)
 const listError = ref('')
 const health = ref(null)
 const project = ref(null)
+// 生成中 JSON 还不完整，只提取已经收到的文案。
+const previewText = computed(() => {
+  const text = project.value?.stream_text || ''
+  const fields = text.matchAll(/"(?:title|angle|reason|body|text|caption|visual_brief|source_excerpt)"\s*:\s*"((?:\\.|[^"\\])*)/g)
+  return Array.from(fields, match => match[1].replace(/\\n/g, '\n').replace(/\\"/g, '"')).join('\n').trim()
+})
 const content = ref({})
 const busy = ref(false)
 const loading = ref(false)
@@ -99,7 +105,7 @@ async function refresh() {
     project.value = p
     if (changed) refreshSidebar()
     if (!p.pending_action && !['failed', 'editing'].includes(p.status) && (!publishing || content.value.publications.some(pub => ['queued','processing'].includes(pub.status)))) {
-      timer = setTimeout(refresh, 1100)
+      timer = setTimeout(refresh, p.stream_text ? 450 : 1100)
     }
   } catch (err) {
     if (current !== request) return
@@ -379,6 +385,9 @@ onUnmounted(() => {
                       @replan="replan" />
         <section v-else class="panel waiting" role="status">
           <LoaderCircle class="spin" /><h2>{{ stage[1] }}…</h2>
+          <div v-if="previewText" class="stream-preview" aria-live="off">
+            <div>{{ previewText }}</div>
+          </div>
           <p class="muted">可切换项目，进度会自动更新</p>
         </section>
       </div>
