@@ -3,7 +3,7 @@ import { nextTick, ref, watch } from 'vue'
 import { ArrowRight } from '@lucide/vue'
 import { storage } from './api'
 
-const props = defineProps({ busy: Boolean, brands: Array })
+const props = defineProps({ busy: Boolean, brands: Array, project: Object })
 const emit = defineEmits(['create', 'error'])
 const brandId = ref('')
 const brand = ref('')
@@ -40,6 +40,7 @@ function validateReference(event, index) {
   showReferenceError(index, input.name, message)
 }
 watch(() => props.brands, brands => {
+  if (props.project) return
   const lastId = localStorage.getItem(storage + ':brand')
   if (brands.some(item => item.id === lastId)) brandId.value = lastId
   else {
@@ -51,6 +52,15 @@ const brief = ref({
   brand_config_version: 'v1', species: '',
   audience: '', requirements: '', tone: '温和、清楚、不制造焦虑'
 })
+if (props.project) {
+  brandId.value = props.project.brand_id
+  const { references: saved, pet_appearance, ...fields } = props.project.brief
+  brief.value = fields
+  appearance.value = pet_appearance || ''
+  references.value = (saved || []).map(item => ({
+    ...item, id: nextId++, error: '', applicable_species: item.applicable_species.join('、')
+  }))
+}
 
 function submit() {
   if (!brief.value.requirements) return emit('error', '请填写题目或创作要求')
@@ -68,14 +78,14 @@ function submit() {
 
 <template>
   <form ref="form" class="panel brief" @submit.prevent="submit">
-    <h2>新建项目</h2>
+    <h2>{{ project ? '修改创作要求' : '新建项目' }}</h2>
     <label>题目 / 创作要求 <span class="required">*</span>
       <textarea id="requirements" v-model.trim="brief.requirements" rows="5" required
         placeholder="例如，写一篇关于猫咪半夜跑酷的科普，解释原因，并给出三个实用建议。"></textarea>
     </label>
     <div class="grid">
       <label>品牌
-        <select id="brand" v-model="brandId">
+        <select id="brand" v-model="brandId" :disabled="!!project">
           <option v-for="item in brands" :key="item.id" :value="item.id">{{ item.name }}</option>
           <option value="">新建品牌</option>
         </select>

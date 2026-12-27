@@ -126,6 +126,15 @@ async def test_single_page_failure_keeps_successful_pages_and_wechat(client, run
     assert xhs_row["status"] == "failed"
     assert xhs_row["error"]["failed_pages"] == [2]
 
+    response = await client.post(f"/api/v1/projects/{project_id}/rollback", json={
+        "thread_id": state["thread_id"], "stage": "preview",
+    })
+    assert response.status_code == 200
+    await drain_worker(runtime)
+    restored = await progress(client, project_id)
+    assert restored["pending_action"]["type"] == "generation_retry"
+    assert restored["pending_action"]["id"] != state["pending_action"]["id"]
+    state = restored
     runtime.services.xhs.renderer.fail_pages = set()
     retry_task = state["pending_action"]
     response = await client.post(
@@ -175,6 +184,12 @@ async def test_auto_publish_with_test_adapter_and_receipts(client, runtime):
     assert sorted(publisher.submissions) == sorted(item["id"] for item in publications)
     jobs = await runtime.db.fetch_all("SELECT * FROM jobs WHERE job_type = 'publication'")
     assert all(job["status"] == "succeeded" for job in jobs)
+    rollback = await client.post(
+        f"/api/v1/projects/{project_id}/rollback",
+        json={"thread_id": state["thread_id"], "stage": "topics"},
+    )
+    assert rollback.status_code == 409
+    assert rollback.json()["error"]["code"] == "already_published"
 
     succeeded = publications[0]
     retry = await client.post(f"/api/v1/publications/{succeeded['id']}/retry")

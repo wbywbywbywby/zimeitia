@@ -8,8 +8,9 @@ from app.api.schemas import responses
 from fastapi import APIRouter, Depends, Query
 
 from app.api.dependencies import current_operator, get_services
-from app.api.schemas.requests import ProjectCreate, ProjectCreated
+from app.api.schemas.requests import EditBrief, ProjectCreate, ProjectCreated, RollbackRequest
 from app.core.errors import DomainError
+from app.core.rollback import rollback
 from app.core.services.container import Services
 
 
@@ -62,6 +63,16 @@ async def project_progress(project_id: str, services: Services = Depends(get_ser
         项目状态、允许操作、最新稿件摘要和成品组合信息。
     """
     return await services.projects.get(project_id)
+
+
+@router.post("/projects/{project_id}/rollback", summary="回到工作台指定阶段")
+async def rollback_stage(project_id: str, data: RollbackRequest, services: Services = Depends(get_services)):
+    return await rollback(services, project_id, data.thread_id, data.stage)
+
+
+@router.post("/projects/{project_id}/brief", status_code=202, summary="提交修改后的创作要求")
+async def edit_brief(project_id: str, data: EditBrief, services: Services = Depends(get_services)):
+    return await services.projects.edit_brief(project_id, data.thread_id, data.brief.model_dump())
 
 
 @router.get("/projects/{project_id}/topics", summary="查询全部候选批次", response_model=responses.Items[responses.Batch])

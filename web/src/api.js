@@ -77,6 +77,8 @@ export const projects = '/api/v1/projects'
 export const channels = { xhs: '小红书', wechat: '微信公众号' }
 
 const stages = {
+  brief: [0, '修改创作要求'],
+  publications: [4, '准备导出与发布'],
   created: [1, '等待生成选题'],
   propose_topics: [1, '生成选题中'],
   topic_selection: [1, '待选题'],

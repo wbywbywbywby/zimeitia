@@ -318,6 +318,7 @@ class PublishingService:
             cursor = await conn.execute("SELECT export_asset_id, status FROM publications WHERE id = %s FOR UPDATE", (publication_id,))
             locked = await cursor.fetchone()
             # 在锁内再次检查导出记录，处理两次点击同时到达的情况。
+            require(locked, "publication_not_found", "发布记录已失效，请刷新项目", status_code=404)
             if locked["export_asset_id"]:
                 cursor = await conn.execute("SELECT * FROM assets WHERE id = %s", (locked["export_asset_id"],))
                 return {"publication_id": publication_id, "asset": await cursor.fetchone(), "duplicate": True, "status": locked["status"]}

@@ -74,6 +74,7 @@ class NodeStats(BaseModel):
 # 进度页通过 pending_action 和 allowed_actions 确定当前能提交什么操作。
 class Progress(Record):
     node_stats: list[NodeStats]
+    rollback_stages: list[str]
     brand_id: str
     thread_id: str
     current_stage: str

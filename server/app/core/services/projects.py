@@ -8,7 +8,7 @@ from typing import Any
 
 from psycopg.types.json import Jsonb
 
-from app.core.errors import DomainError
+from app.core.errors import DomainError, require
 from app.core.ids import new_id
 
 
@@ -71,7 +71,6 @@ class ProjectService:
         # 可选的已有品牌编号，省略时创建新品牌。
         brand_id = brand_id or new_id("brand")
         thread_id = new_id("thread")
-        job_id = new_id("job")
         brand_config = {
             "name": brand_name,
             "version": brief["brand_config_version"],
@@ -97,16 +96,39 @@ class ProjectService:
                 "INSERT INTO workflow_runs(project_id, thread_id, status) VALUES (%s, %s, 'queued')",
                 (project_id, thread_id),
             )
-            await conn.execute(
-                "INSERT INTO jobs(id, project_id, thread_id, job_type, payload, dedupe_key) VALUES (%s, %s, %s, 'workflow', %s, %s)",
-                (job_id, project_id, thread_id, Jsonb({"action": "start"}), f"workflow:{project_id}"),
-            )
+            job_id = await self.enqueue_start(conn, project_id, thread_id)
             for channel, name in (("xhs", "小红书测试账号"), ("wechat", "微信公众号测试账号")) if new_brand and self.publisher_provider == "test" else ():
                 await conn.execute(
                     "INSERT INTO channel_accounts(id, brand_id, channel, name, authorized, provider) VALUES (%s, %s, %s, %s, true, 'test')",
                     (new_id("account"), brand_id, channel, name),
                 )
         return {"brand_id": brand_id, "project_id": project_id, "thread_id": thread_id, "job_id": job_id, "status": "queued"}
+
+    async def enqueue_start(self, conn, project_id, thread_id, state=None):
+        job_id = new_id("job")
+        payload = {"action": "start"}
+        if state:
+            payload["state"] = state
+        await conn.execute(
+            "INSERT INTO jobs(id, project_id, thread_id, job_type, payload, dedupe_key) VALUES (%s, %s, %s, 'workflow', %s, %s)",
+            (job_id, project_id, thread_id, Jsonb(payload), f"workflow:{project_id}"),
+        )
+        return job_id
+
+    async def edit_brief(self, project_id, thread_id, brief):
+        async with self.db.transaction() as conn:
+            cursor = await conn.execute(
+                "UPDATE workflow_runs SET status = 'queued', updated_at = now() "
+                "WHERE project_id = %s AND thread_id = %s AND status = 'editing'", (project_id, thread_id),
+            )
+            require(cursor.rowcount, "stale_brief", "创作要求已变化，请刷新页面")
+            await conn.execute(
+                "UPDATE projects SET brief = %s, brand_snapshot = brand_snapshot || %s, "
+                "status = 'queued', current_stage = 'created', updated_at = now() WHERE id = %s",
+                (Jsonb(brief), Jsonb({"tone": brief["tone"], "version": brief["brand_config_version"]}), project_id),
+            )
+            job_id = await self.enqueue_start(conn, project_id, thread_id)
+        return {"job_id": job_id, "status": "queued"}
 
     async def mark_stage(self, project_id: str, stage: str, status: str = "running") -> None:
         """更新项目当前执行到的步骤。"""
@@ -148,8 +170,13 @@ class ProjectService:
         release = await self.db.fetch_one(
             "SELECT * FROM releases WHERE project_id = %s ORDER BY created_at DESC LIMIT 1", (project_id,)
         )
+        stages = await self.db.fetch_all(
+            "SELECT stage FROM workflow_stages WHERE project_id = %s "
+            "AND state->'publish_confirmation'->>'id' IS NULL", (project_id,),
+        )
         return {
             **project,
+            "rollback_stages": ["brief", *(row["stage"] for row in stages)],
             "pending_action": pending,
             "allowed_actions": pending["allowed_actions"] if pending else [],
             "latest_manuscript": manuscript,

@@ -27,7 +27,7 @@ async def _run_job(runtime, job) -> None:
         project = await runtime.db.fetch_one("SELECT brief FROM projects WHERE id = %s", (job["project_id"],))
         payload = job["payload"]
         if payload["action"] == "start":
-            await runtime.runner.start(job["project_id"], job["thread_id"], project["brief"])
+            await runtime.runner.start(job["project_id"], job["thread_id"], project["brief"], payload.get("state"))
         elif payload["action"] == "restart_preview":
             await runtime.runner.restart_preview(job["project_id"], job["thread_id"], payload["release_id"])
         else:

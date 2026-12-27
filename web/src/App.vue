@@ -9,8 +9,8 @@ import Preview from './Preview.vue'
 import Publications from './Publications.vue'
 
 const steps = [
-  ['创作要求', FilePenLine], ['选题', ListChecks], ['审稿', BookOpenCheck],
-  ['成品预览', Images], ['导出与发布', Package]
+  ['创作要求', FilePenLine, 'brief'], ['选题', ListChecks, 'topics'], ['审稿', BookOpenCheck, 'draft'],
+  ['成品预览', Images, 'preview'], ['导出与发布', Package, 'publications']
 ]
 const list = ref([])
 const brands = ref(null)
@@ -33,6 +33,8 @@ function fitComparison() {
 }
 watch(() => content.value.versions?.length > 1, fitComparison)
 const task = computed(() => project.value?.pending_action)
+const canRollback = computed(() => !busy.value && !loading.value &&
+  ['awaiting_decision', 'awaiting_export', 'failed'].includes(project.value?.status))
 const summary = computed(() => list.value.find(item => item.id === active.value))
 const stage = computed(() => {
   if (!active.value) return [0, '新建项目']
@@ -86,7 +88,8 @@ async function refresh() {
     const p = await api(projects + '/' + encodeURIComponent(id))
     found = true
     if (current !== request) return
-    const changed = p.pending_action?.id !== task.value?.id || p.current_stage !== project.value?.current_stage
+    const changed = p.thread_id !== project.value?.thread_id ||
+      p.pending_action?.id !== task.value?.id || p.current_stage !== project.value?.current_stage
     const publishing = p.current_stage === 'publications_registered'
     if (changed || publishing) {
       const details = await loadTask(p)
@@ -95,7 +98,7 @@ async function refresh() {
     }
     project.value = p
     if (changed) refreshSidebar()
-    if (!p.pending_action && p.status !== 'failed' && (!publishing || content.value.publications.some(pub => ['queued','processing'].includes(pub.status)))) {
+    if (!p.pending_action && !['failed', 'editing'].includes(p.status) && (!publishing || content.value.publications.some(pub => ['queued','processing'].includes(pub.status)))) {
       timer = setTimeout(refresh, 1100)
     }
   } catch (err) {
@@ -150,6 +153,12 @@ async function run(action) {
 }
 
 async function create(body) {
+  if (project.value?.status === 'editing') {
+    return run(async () => {
+      await api(projects + '/' + active.value + '/brief', { thread_id: project.value.thread_id, brief: body.brief })
+      await refresh()
+    })
+  }
   const result = await run(() => api(projects, body))
   if (result) {
     localStorage.setItem(storage + ':brand', result.brand_id)
@@ -157,6 +166,18 @@ async function create(body) {
     refreshSidebar()
     if (!body.brand_id) refreshBrands()
   }
+}
+
+function rollback(label, target) {
+  if (!window.confirm(`回到「${label}」？该阶段之后的数据会清除，旧待办会失效。`)) return
+  run(async () => {
+    await api(projects + '/' + active.value + '/rollback', {
+      stage: target, thread_id: project.value.thread_id
+    })
+    project.value = null
+    content.value = {}
+    await refresh()
+  })
 }
 
 function decide(endpoint, body) {
@@ -278,8 +299,12 @@ onUnmounted(() => {
       </header>
       <div class="workspace">
         <nav aria-label="创作进度">
-          <div v-for="([label, icon], index) in steps" :key="label" :class="{ current: stage[0] === index, done: stage[0] > index }">
-            <span><Check v-if="stage[0] > index" /><component :is="icon" v-else /></span>{{ label }}
+          <div v-for="([label, icon, target], index) in steps" :key="label" :class="{ current: stage[0] === index, done: stage[0] > index }">
+            <button :disabled="!canRollback || !project?.rollback_stages?.includes(target)"
+                    :aria-current="stage[0] === index ? 'step' : undefined" :title="'回到' + label"
+                    @click="rollback(label, target)">
+              <span><Check v-if="stage[0] > index" /><component :is="icon" v-else /></span>{{ label }}
+            </button>
           </div>
         </nav>
         <details v-if="project" :key="project.id" class="node-stats">
@@ -302,7 +327,8 @@ onUnmounted(() => {
           <p v-if="listError">请检查侧边栏的访问凭据，或刷新项目列表。</p>
           <LoaderCircle v-else class="spin" />
         </section>
-        <Brief v-else-if="!active && brands" ref="briefForm" :brands="brands" :busy="busy" @create="create" @error="error = $event" />
+        <Brief v-else-if="brands && (!active || project?.status === 'editing')" ref="briefForm"
+               :project="project" :brands="brands" :busy="busy" @create="create" @error="error = $event" />
         <div v-else-if="!active" class="panel waiting"><button @click="refreshBrands">重新加载品牌</button></div>
         <div v-else-if="loading" class="panel waiting"><LoaderCircle class="spin" />读取项目中</div>
         <div v-else-if="!project" class="panel waiting"><button @click="refresh">重新加载</button></div>

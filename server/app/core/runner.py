@@ -38,7 +38,7 @@ class WorkflowRunner:
         """
         return {"configurable": {"thread_id": thread_id}, "recursion_limit": 60}
 
-    async def start(self, project_id: str, thread_id: str, brief: dict[str, Any]):
+    async def start(self, project_id: str, thread_id: str, brief: dict[str, Any], state=None):
         """
         启动新项目，或继续已有线程的未完成步骤。
 
@@ -46,6 +46,7 @@ class WorkflowRunner:
             project_id: 本次创作任务的编号。
             thread_id: 工作流线程编号，用于读取原来的检查点。
             brief: 创作要求，包含物种、受众、写作要求等信息。
+            state: 回滚后恢复的阶段状态。
 
         Returns:
             执行到下一个人工暂停点或结束时的工作流状态。
@@ -58,7 +59,7 @@ class WorkflowRunner:
                 if not current.next:
                     return current.values
                 return await self.graph.ainvoke(None, config=config)
-            return await self.graph.ainvoke(initial_state(project_id, brief), config=config)
+            return await self.graph.ainvoke(state or initial_state(project_id, brief), config=config)
         except Exception as exc:
             await self._failed(project_id, str(exc))
             raise

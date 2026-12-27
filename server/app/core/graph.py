@@ -15,6 +15,7 @@ from langgraph.graph import END, START, StateGraph
 from psycopg.types.json import Jsonb
 
 from app.core.nodes import evidence, outputs, publishing, review, topics, writing
+from app.core.rollback import save_stage
 from app.core.services.container import Services
 from app.core.state import AgentState
 from app.core.usage import token_counts
@@ -42,6 +43,31 @@ NODE_FUNCTIONS = {
 }
 
 
+WAITING_NODES = {
+    "topic_selection": "choose_topic",
+    "draft_review": "review_draft",
+    "generation_retry": "await_retry",
+    "release_preview": "review_release",
+}
+STAGE_ENTRIES = {
+    "choose_topic": "topics",
+    "review_draft": "draft",
+    "await_retry": "preview",
+    "review_release": "preview",
+    "register_publications": "publications",
+}
+
+
+def start_node(state):
+    pending = state.get("pending_action")
+    if pending:
+        return WAITING_NODES[pending["type"]]
+    plan = state.get("publish_plan") or {}
+    if plan.get("status") == "reopen_preview":
+        return "prepare_preview"
+    return "register_publications" if plan.get("id") else "propose_topics"
+
+
 def build_graph(services: Services, checkpointer: BaseCheckpointSaver):
     """
     构建并编译内容运营工作流。
@@ -67,8 +93,10 @@ def build_graph(services: Services, checkpointer: BaseCheckpointSaver):
         @wraps(function)
         async def staged(state, _function=function, _name=name):
             """执行一个工作流步骤并记录当前进度。"""
+            if _name in STAGE_ENTRIES:
+                await save_stage(services.db, STAGE_ENTRIES[_name], state)
             # 等待节点的上游已将项目标记为等待人工决定。此时写入 running 会覆盖待办状态。
-            if _name not in {"choose_topic", "review_draft", "await_retry", "review_release"}:
+            if _name not in WAITING_NODES.values():
                 await services.projects.mark_stage(state["project_id"], _name)
             counts = []
             context = token_counts.set(counts)
@@ -97,8 +125,8 @@ def build_graph(services: Services, checkpointer: BaseCheckpointSaver):
     builder.add_conditional_edges(
         # 新任务从选题开始。重新预览时复用已完成的稿件和成品。
         START,
-        lambda state: "prepare_preview" if (state.get("publish_plan") or {}).get("status") == "reopen_preview" else "propose_topics",
-        {"prepare_preview": "prepare_preview", "propose_topics": "propose_topics"},
+        start_node,
+        {name: name for name in ("propose_topics", "prepare_preview", *STAGE_ENTRIES)},
     )
     # 1. 选题。换一批时 selected_topic_id 为空，沿条件边回到 propose_topics。
     builder.add_edge("propose_topics", "choose_topic")

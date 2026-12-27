@@ -16,6 +16,11 @@ class InputModel(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+class RollbackRequest(InputModel):
+    thread_id: str
+    stage: Literal["brief", "topics", "draft", "preview", "publications"]
+
+
 class SourceInput(InputModel):
     title: str = Field(min_length=1, description="资料标题或指南名称")
     url: str | None = Field(default=None, description="原始资料链接；模型生成的链接仍需人工核验")
@@ -64,6 +69,11 @@ class BriefInput(InputModel):
     requirements: str = Field(min_length=1)
     tone: str = "温和、清楚、不制造焦虑"
     references: list[SourceInput] = Field(default_factory=list)
+
+
+class EditBrief(InputModel):
+    thread_id: str
+    brief: BriefInput
 
 
 class ProjectCreate(InputModel):

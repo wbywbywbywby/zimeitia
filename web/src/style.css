@@ -107,6 +107,9 @@ header .ghost { color: #546467 }
 .workspace { max-width: 1016px; margin: 0 auto; padding: 32px 44px 56px }
 nav { display: flex; margin: 0 0 28px; color: #6c787c; font-size: 14px; font-weight: 500 }
 nav div { display: flex; white-space: nowrap; align-items: center; gap: 10px }
+nav button { padding: 0; height: auto; background: transparent; border: 0; font: inherit; gap: 10px }
+nav button:disabled { opacity: 1 }
+nav button:hover:not(:disabled) { background: transparent; text-decoration: underline }
 nav div:not(:last-child) { flex: 1 }
 nav div:not(:last-child)::after { content: ""; height: 1px; background: #d5dede; flex: 1; margin: 0 20px 0 10px }
 nav span { display: grid; place-items: center; background: white; width: 34px; height: 34px; border: 1px solid var(--line); border-radius: 50% }
@@ -114,7 +117,7 @@ nav .current, nav .done { color: var(--accent); font-weight: 600 }
 nav .current span { color: white; background: var(--accent); border-color: var(--accent) }
 nav .done span { background: #dff1ec; border-color: transparent }
 nav .done:not(:last-child)::after { background: #8ebdb1 }
-.node-stats { margin-bottom: 20px; font-size: 14px }
+.node-stats { margin-bottom: 20px; font-size: 14px; overflow-x: auto }
 .node-stats summary { cursor: pointer; color: var(--accent); font-weight: 550 }
 .node-stats table { width: 100%; margin-top: 10px; border-collapse: collapse; background: white; font-variant-numeric: tabular-nums }
 .node-stats th, .node-stats td { padding: 8px 12px; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap }
@@ -142,7 +145,8 @@ nav .done:not(:last-child)::after { background: #8ebdb1 }
 @media (max-width: 900px) {
   .layout:not(.collapsed) { grid-template-columns: 185px minmax(0, 1fr) }
   .brand { font-size: 14px }
-  nav div { flex-direction: column; flex: 1; gap: 4px }
+  nav div { flex: 1; justify-content: center }
+  nav button { flex-direction: column; gap: 4px }
   nav div::after { display: none }
   .actions { flex-wrap: wrap }
 }
