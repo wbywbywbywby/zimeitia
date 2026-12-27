@@ -3,6 +3,8 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from app.core.errors import DomainError
+from app.core.nodes import publishing, topics
 from app.core.runner import WorkflowRunner
 from app.core.state import AgentState, initial_state
 
@@ -30,6 +32,62 @@ async def test_resume_checkpoint_with_legacy_publication_ids(client, runtime, mo
     state = await progress(client, project_id)
     assert state["pending_action"]["type"] == "draft_review"
     assert "publication_ids" not in (await runtime.graph.aget_state(config)).values
+
+
+async def test_choose_topic_checks_checkpoint_without_database(monkeypatch):
+    services = SimpleNamespace(topics=AsyncMock())
+    state = {"pending_action": {"id": "task"}, "topic_batch": {"id": "batch", "topics": [{"id": "chosen"}]}}
+    decision = {"review_task_id": "task", "action": "select", "topic_id": "chosen"}
+    monkeypatch.setattr(topics, "interrupt", lambda _: decision)
+
+    result = await topics.choose_topic(state, services)
+    assert result == {"selected_topic_id": "chosen", "pending_action": None}
+    decision["topic_id"] = "other"
+    with pytest.raises(DomainError) as exc:
+        await topics.choose_topic(state, services)
+    assert exc.value.code == "topic_not_in_batch"
+    services.topics.get_topic.assert_not_awaited()
+
+
+@pytest.mark.parametrize("mode", ["manual", "auto"])
+async def test_review_release_saves_only_ids(monkeypatch, mode):
+    plan = {"id": "plan", "status": "confirmed", "channels": ["xhs"]}
+    confirmation = {"id": "confirmation", "plan_snapshot": plan} if mode == "auto" else None
+    services = SimpleNamespace(publishing=AsyncMock())
+    services.publishing.create_plan.return_value = (plan, confirmation)
+    state = {"project_id": "project", "release_id": "release", "pending_action": {"id": "task"}}
+    monkeypatch.setattr(publishing, "interrupt", lambda _: {"action": mode, "release_id": "release"})
+
+    result = await publishing.review_release(state, services)
+    assert result["publish_plan"] == {"id": "plan"}
+    assert result["publish_confirmation"] == ({"id": "confirmation"} if mode == "auto" else None)
+    assert result["pending_action"] is None
+
+
+async def test_resume_checkpoint_with_full_publish_objects(client, runtime):
+    from conftest import create_project, reach_preview
+
+    project_id = await create_project(client)
+    state = await reach_preview(client, runtime, project_id)
+    release = state["latest_release"]
+    accounts = await runtime.services.projects.list_accounts(project_id, "xhs")
+    decision = {
+        "action": "auto", "operator_id": "test-operator", "channels": ["xhs"],
+        "account_ids": {"xhs": accounts[0]["id"]},
+        "previewed_product_ids": [release["xhs_product_id"], release["wechat_product_id"]],
+    }
+    plan, confirmation = await runtime.services.publishing.create_plan(project_id, release["id"], decision)
+    thread_id = (await runtime.services.projects.get(project_id))["thread_id"]
+    config = runtime.runner.config(thread_id)
+    # 模拟旧版在确认发布后、登记前写入的 PostgreSQL 检查点。
+    await runtime.graph.aupdate_state(config, {
+        "publish_plan": plan, "publish_confirmation": confirmation, "pending_action": None,
+    }, as_node="review_release")
+    assert (await runtime.graph.aget_state(config)).next == ("register_publications",)
+
+    await runtime.runner.resume(project_id, thread_id, decision)
+    records = await runtime.services.publishing.list_publications(project_id)
+    assert [row["plan_id"] for row in records] == [plan["id"]]
 
 
 @pytest.mark.asyncio

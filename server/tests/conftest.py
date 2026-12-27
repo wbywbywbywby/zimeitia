@@ -5,10 +5,17 @@ import psycopg
 import httpx
 import pytest
 
+from app import DB_LOOP_FACTORY
 from app.bootstrap import Runtime, create_runtime
 from app.config import Settings
 from app.main import app
 from app.worker import execute_claimed_job
+
+
+def pytest_asyncio_loop_factories():
+    if DB_LOOP_FACTORY is not None:
+        return {"selector": DB_LOOP_FACTORY}
+    return None
 
 
 TEST_BRIEF = {

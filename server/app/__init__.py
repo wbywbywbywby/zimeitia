@@ -3,7 +3,5 @@
 import asyncio
 import sys
 
-# psycopg 异步模式不支持 Windows Proactor 事件循环，统一切换到 Selector 循环。
-if sys.platform == "win32" and not isinstance(asyncio.get_event_loop_policy(), asyncio.WindowsSelectorEventLoopPolicy):
-    asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
-
+# psycopg 异步连接在 Windows 上需要 Selector 循环。
+DB_LOOP_FACTORY = asyncio.SelectorEventLoop if sys.platform == "win32" else None

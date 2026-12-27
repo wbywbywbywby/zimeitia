@@ -39,13 +39,17 @@ async def review_release(state: AgentState, services: Services):
         services: 运行环境提供的业务服务集合。
 
     Returns:
-        发布计划、自动发布确认记录和清空的待办。手动方式的确认记录为空。
+        发布计划和确认记录的编号。手动方式的确认记录为空。
     """
     # 预览待办已由 prepare_preview 创建，运营确认后才生成发布计划。
     decision = interrupt({"review_task_id": state["pending_action"]["id"], "type": "release_preview", "release_id": state["release_id"]})
     require(decision.get("release_id") == state["release_id"] and decision["action"] in {"manual", "auto"}, "stale_release", "发布决定不属于当前成品组合")
     plan, confirmation = await services.publishing.create_plan(state["project_id"], state["release_id"], decision)
-    return {"publish_plan": plan, "publish_confirmation": confirmation, "pending_action": None}
+    return {
+        "publish_plan": {"id": plan["id"]},
+        "publish_confirmation": {"id": confirmation["id"]} if confirmation else None,
+        "pending_action": None,
+    }
 
 
 async def register_publications(state: AgentState, services: Services):

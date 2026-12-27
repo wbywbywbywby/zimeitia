@@ -48,8 +48,8 @@ def validate_account(channel, account, provider):
             "platform_authorization_missing", f"{channel} 目标账号未授权，可选择手动导出", status_code=422)
 
 
-def matches_targets(snapshot, plan, *, check_channels=True):
-    return (not check_channels or snapshot["channels"] == plan["channels"]) and snapshot["account_ids"] == plan["account_ids"]
+def matches_targets(snapshot, plan):
+    return snapshot["channels"] == plan["channels"] and snapshot["account_ids"] == plan["account_ids"]
 
 
 def matches_products(snapshot, release):
@@ -405,27 +405,50 @@ class PublishingService:
             return await self._receipt(publication)
         plan = await self.db.fetch_one("SELECT * FROM publish_plans WHERE id = %s", (publication["plan_id"],))
         confirmation = await self.db.fetch_one("SELECT * FROM publish_confirmations WHERE plan_id = %s AND valid = true", (plan["id"],))
-        account = await self.db.fetch_one("SELECT * FROM channel_accounts WHERE id = %s", (publication["target_account_id"],))
         if plan["status"] != "confirmed" or not confirmation:
-            await self.db.execute("UPDATE publications SET status = 'invalidated', error = %s, updated_at = now() WHERE id = %s AND status = 'queued'", (Jsonb({"code": "validation_failed", "message": "计划、确认或账号授权已失效"}), publication_id))
+            await self.db.execute("UPDATE publications SET status = 'invalidated', error = %s, updated_at = now() WHERE id = %s AND status = 'queued'", (Jsonb({"code": "validation_failed", "message": "计划或确认已失效"}), publication_id))
             return await self.get_publication(publication_id)
-        if not account or not account["authorized"] or account["provider"] != self.publisher.provider:
+
+        snapshot = confirmation["plan_snapshot"]
+        channel = publication["channel"]
+        account_id = publication["target_account_id"]
+        account = await self.db.fetch_one(
+            "SELECT a.* FROM channel_accounts a JOIN projects p ON p.brand_id = a.brand_id "
+            "WHERE p.id = %s AND a.id = %s AND a.channel = %s",
+            (publication["project_id"], account_id, channel),
+        )
+        preview = await self.preview(publication["release_id"])
+        if (
+            not matches_targets(snapshot, plan)
+            or not matches_products(snapshot, preview)
+            or channel not in snapshot["channels"]
+            or not account_id or snapshot["account_ids"].get(channel) != account_id
+            or not account
+        ):
+            await self.db.execute(
+                "UPDATE publications SET status = 'invalidated', error = %s, updated_at = now() "
+                "WHERE id = %s AND status = 'queued'",
+                (Jsonb({"code": "stale_confirmation", "message": "成品、渠道或目标账号已变化，旧确认已失效"}), publication_id),
+            )
+            return await self.get_publication(publication_id)
+        if not account["authorized"] or account["provider"] != self.publisher.provider:
             await self.db.execute(
                 "UPDATE publications SET status = 'failed', error = %s, updated_at = now() WHERE id = %s AND status = 'queued'",
                 (Jsonb({"code": "platform_authorization_missing", "message": "目标账号授权已失效，可选择手动导出"}), publication_id),
             )
             return await self.get_publication(publication_id)
-        preview = await self.preview(publication["release_id"])
-        snapshot = confirmation["plan_snapshot"]
-        if not matches_products(snapshot, preview) or not matches_targets(snapshot, plan, check_channels=False):
-            await self.db.execute("UPDATE publications SET status = 'invalidated', error = %s, updated_at = now() WHERE id = %s AND status = 'queued'", (Jsonb({"code": "stale_confirmation", "message": "内容或账号变化，旧确认已失效"}), publication_id))
-            return await self.get_publication(publication_id)
-        content = preview["xhs"] if publication["channel"] == "xhs" else preview["wechat"]
-        claimed = await self.db.execute("UPDATE publications SET status = 'processing', attempts = attempts + 1, updated_at = now() WHERE id = %s AND status = 'queued'", (publication_id,))
-        # 只有成功从 queued 改成 processing 的这一次调用可以提交给平台。
+
+        # 原子领取已核对的目标，避免并发修改或重复执行把内容发到其他账号。
+        claimed = await self.db.fetch_one(
+            "UPDATE publications SET status = 'processing', attempts = attempts + 1, updated_at = now() "
+            "WHERE id = %s AND status = 'queued' AND channel = %s AND target_account_id = %s "
+            "AND plan_id = %s AND release_id = %s RETURNING *",
+            (publication_id, channel, account_id, plan["id"], publication["release_id"]),
+        )
         if not claimed:
             return await self.get_publication(publication_id)
-        publication = await self.get_publication(publication_id)
+        publication = {**claimed, "source_version_id": preview["source_version_id"]}
+        content = preview[channel]
         try:
             submitted = await self.publisher.submit(publication["channel"], publication, content)
             # 平台响应缺少编号时无法确认是否已受理，保留回执并标记为待核实。

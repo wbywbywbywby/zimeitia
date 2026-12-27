@@ -10,6 +10,7 @@ import asyncio
 import logging
 from contextlib import asynccontextmanager
 
+from app import DB_LOOP_FACTORY
 from app.bootstrap import create_runtime
 from app.infrastructure.jobs.queue import WORKFLOW_THREAD_LOCK_NAMESPACE
 
@@ -196,4 +197,4 @@ if __name__ == "__main__":
     parser.add_argument("--once", action="store_true", help="claim at most one job")
     parser.add_argument("--drain", action="store_true", help="process queued jobs until the queue is empty")
     args = parser.parse_args()
-    asyncio.run(run_worker(once=args.once, drain=args.drain))
+    asyncio.run(run_worker(once=args.once, drain=args.drain), loop_factory=DB_LOOP_FACTORY)

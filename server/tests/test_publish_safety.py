@@ -1,5 +1,7 @@
 """在 PostgreSQL 中验证自动发布确认、事务回滚和权限降级。"""
 
+import asyncio
+
 import psycopg
 import pytest
 from psycopg.types.json import Jsonb
@@ -46,6 +48,74 @@ async def test_register_checks_persisted_snapshot(runtime, confirmed, change):
         await runtime.services.publishing.register(*confirmed)
     assert exc.value.code == "stale_publish_confirmation"
     await assert_nothing_registered(runtime, project)
+
+
+@pytest.mark.parametrize("change", ["account", "channel", "plan_channels"])
+async def test_execute_rejects_changed_target_before_submit(runtime, confirmed, change):
+    project, _, plan, _ = confirmed
+    service = runtime.services.publishing
+    await service.register(*confirmed)
+    publication = next(row for row in await service.list_publications(project) if row["channel"] == "xhs")
+    if change == "account":
+        # 同品牌、同渠道、已授权的另一账号也必须重新确认。
+        other_id = new_id("account")
+        await runtime.db.execute(
+            "INSERT INTO channel_accounts(id, brand_id, channel, name, authorized, provider) "
+            "SELECT %s, brand_id, channel, '另一个账号', true, provider FROM channel_accounts WHERE id = %s",
+            (other_id, publication["target_account_id"]),
+        )
+        await runtime.db.execute(
+            "UPDATE publications SET target_account_id = %s WHERE id = %s", (other_id, publication["id"])
+        )
+    elif change == "channel":
+        await runtime.db.execute("UPDATE publications SET channel = 'wechat' WHERE id = %s", (publication["id"],))
+    else:
+        await runtime.db.execute(
+            "UPDATE publish_plans SET channels = %s WHERE id = %s", (Jsonb(["xhs"]), plan["id"])
+        )
+
+    result = await service.execute(publication["id"])
+    assert result["status"] == "invalidated"
+    assert result["error"]["code"] == "stale_confirmation"
+    assert result["attempts"] == 0
+    assert runtime.publisher.submissions == []
+
+
+async def test_concurrent_execute_submits_once(runtime, confirmed, monkeypatch):
+    service = runtime.services.publishing
+    await service.register(*confirmed)
+    publication = (await service.list_publications(confirmed[0]))[0]
+    original_preview = service.preview
+    ready = asyncio.Barrier(2)
+
+    async def load_preview(release_id):
+        preview = await original_preview(release_id)
+        await ready.wait()
+        return preview
+
+    monkeypatch.setattr(service, "preview", load_preview)
+    await asyncio.wait_for(asyncio.gather(
+        service.execute(publication["id"]), service.execute(publication["id"]),
+    ), timeout=10)
+    result = await service.get_publication(publication["id"])
+    assert result["status"] == "succeeded"
+    assert result["attempts"] == 1
+    assert runtime.publisher.submissions == [publication["id"]]
+
+
+@pytest.mark.parametrize(("status", "task_id"), [("processing", "platform-task"), ("result_unknown", None)])
+async def test_execute_only_checks_receipt_after_possible_submission(runtime, confirmed, status, task_id):
+    service = runtime.services.publishing
+    await service.register(*confirmed)
+    publication = (await service.list_publications(confirmed[0]))[0]
+    await runtime.db.execute(
+        "UPDATE publications SET status = %s, platform_task_id = %s WHERE id = %s",
+        (status, task_id, publication["id"]),
+    )
+    result = await service.execute(publication["id"])
+    assert result["status"] == "succeeded"
+    assert result["receipt"]["verified"]
+    assert runtime.publisher.submissions == []
 
 
 async def test_second_job_failure_rolls_back_both_channels(runtime, confirmed, monkeypatch):

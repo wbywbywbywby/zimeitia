@@ -43,5 +43,8 @@ async def choose_topic(state: AgentState, services: Services):
     if decision["action"] == "regenerate":
         return {"selected_topic_id": None, "pending_action": None}
     topic_id = decision["topic_id"]
-    await services.topics.get_topic(topic_id, state["topic_batch"]["id"])
+    require(
+        any(topic["id"] == topic_id for topic in state["topic_batch"]["topics"]),
+        "topic_not_in_batch", "所选题目不属于当前批次",
+    )
     return {"selected_topic_id": topic_id, "pending_action": None}

@@ -373,11 +373,10 @@ class OpenAICompatibleLLM:
 
         source = "deepseek" if self.deepseek else self.model
         plan = normalize(await self._generate_json(PLAN_XHS, {"brief": brief, "manuscript": manuscript}))
-        failed_pages = validate_plan(plan, manuscript, brief)
-        if not failed_pages:
+        reasons = plan_failure_reasons(plan, manuscript, brief)
+        if not reasons:
             return {**plan, "planning_source": source}
 
-        reasons = plan_failure_reasons(plan, manuscript, brief, failed_pages)
         repair_task = (
             PLAN_XHS + " 上一版未通过校验，请只修复指定问题并返回完整的新 JSON 计划。"
             "不能更改已审稿件事实，source_excerpt 必须继续逐字摘自正文。"
@@ -386,8 +385,8 @@ class OpenAICompatibleLLM:
             "brief": brief,
             "manuscript": manuscript,
             "invalid_plan": plan,
-            "failed_pages": sorted(failed_pages),
-            "failure_reasons": reasons,
+            "failed_pages": sorted(reasons),
+            "failure_reasons": {str(page): errors for page, errors in reasons.items()},
         }))
         if not validate_plan(repaired, manuscript, brief):
             return {**repaired, "planning_source": f"{source}_repaired"}

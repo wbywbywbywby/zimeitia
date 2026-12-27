@@ -10,6 +10,7 @@ from pathlib import Path
 
 import psycopg
 
+from app import DB_LOOP_FACTORY
 from app.bootstrap import create_runtime
 from app.config import get_settings
 
@@ -37,4 +38,4 @@ async def migrate() -> None:
 
 
 if __name__ == "__main__":
-    asyncio.run(migrate())
+    asyncio.run(migrate(), loop_factory=DB_LOOP_FACTORY)

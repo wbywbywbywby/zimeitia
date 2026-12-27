@@ -26,115 +26,89 @@ def needs_health_notice(manuscript: dict[str, Any], brief: dict[str, Any] | None
     return bool(HEALTH_TOPIC.search(subject))
 
 
-def _valid_visual(card: dict[str, Any]) -> bool:
+def _visual_error(card: dict[str, Any]) -> str | None:
     visual = card.get("visual_brief")
-    if not isinstance(visual, dict) or not all(_has_text(visual.get(key)) for key in VISUAL_FIELDS):
-        return False
+    if not isinstance(visual, dict):
+        return "visual_brief 必须为对象"
+    missing = [key for key in VISUAL_FIELDS if not _has_text(visual.get(key))]
+    if missing:
+        return "visual_brief 字段缺失或为空：" + "、".join(missing)
     props = visual.get("props")
     if _has_text(props):
         props = [props]
-    if not isinstance(props, list) or len(props) > 2 or not all(_has_text(prop) for prop in props):
-        return False
+    if not isinstance(props, list) or not all(_has_text(prop) for prop in props):
+        return "visual_brief.props 必须是非空文字或由非空文字组成的列表"
+    if len(props) > 2:
+        return "visual_brief.props 最多包含两个道具"
     if card.get("kind") == "cover" and not props:
-        return False
+        return "封面至少需要一个道具"
     # 画面只描述可见的内容。禁忌列表允许出现诊疗术语。
     scene = " ".join([visual[key] for key in VISUAL_FIELDS if key != "avoid"] + props)
-    return card["text"].strip() not in scene + visual["avoid"] and not is_clinical(scene, flagged=True)
-
-
-def validate_plan(plan: dict[str, Any], manuscript: dict[str, Any], brief: dict[str, Any] | None = None) -> set[int]:
-    """返回需要重做的页码。页数或顺序错误时整组重排，避免错配旧页。"""
-    cards = plan.get("cards")
-    if not isinstance(cards, list) or not cards:
-        return {1}
-    pages = set(range(1, len(cards) + 1))
-    if len(cards) not in (5, 6) or any(
-        not isinstance(card, dict) or card.get("page") != page or type(card["page"]) is not int
-        for page, card in enumerate(cards, 1)
-    ):
-        return pages
-
-    failed = set()
-    for index, card in enumerate(cards):
-        kind = "cover" if index == 0 else "closing" if index == len(cards) - 1 else "summary"
-        if (card.get("kind") != kind
-                or not all(_has_text(card.get(field)) for field in ("title", "text", "source_excerpt"))
-                or card["source_excerpt"] not in manuscript["body"]
-                or not _valid_visual(card)):
-            failed.add(index + 1)
-    if 1 not in failed and not 10 <= len(cards[0]["title"]) <= 18:
-        failed.add(1)
-    last = len(cards)
-    if last not in failed and not all(word in cards[-1]["text"] for word in ("收藏", "关注")):
-        failed.add(last)
-    tags = plan.get("tags")
-    if (not _has_text(plan.get("title")) or not _has_text(plan.get("caption"))
-            or not plan["caption"].rstrip().endswith(("？", "?"))
-            or not isinstance(tags, list) or not 6 <= len(tags) <= 8
-            or not all(_has_text(tag) for tag in tags)
-            or len({tag.strip().lstrip("#") for tag in tags}) != len(tags)):
-        failed.add(1)
-    if needs_health_notice(manuscript, brief):
-        text = "\n".join(card["text"] for card in cards if _has_text(card.get("text")))
-        if BOUNDARY not in text or not WHEN_TO_SEEK_CARE.search(text):
-            failed.add(last)
-    return failed
+    if _has_text(card.get("text")) and card["text"].strip() in scene + visual["avoid"]:
+        return "visual_brief 不得复制卡片正文"
+    if is_clinical(scene, flagged=True):
+        return "visual_brief 不能包含诊疗场景或结论"
+    return None
 
 
 def plan_failure_reasons(
-    plan: dict[str, Any], manuscript: dict[str, Any], brief: dict[str, Any] | None, pages: set[int]
-) -> dict[str, list[str]]:
-    """Explain each failed page so a model gets actionable one-shot repair instructions."""
-    cards = plan.get("cards") if isinstance(plan, dict) else None
-    reasons: dict[str, list[str]] = {}
-    for page in sorted(pages):
-        page_reasons = []
-        if not isinstance(cards, list) or len(cards) not in (5, 6):
-            page_reasons.append("卡片总数必须为5或6页，且包含封面、3至4张内容页和总结页")
-        card = cards[page - 1] if isinstance(cards, list) and page <= len(cards) else None
-        if not isinstance(card, dict):
-            page_reasons.append("该页缺少卡片对象")
-        else:
-            expected_kind = "cover" if page == 1 else "closing" if page == len(cards) else "summary"
-            if card.get("kind") != expected_kind:
-                page_reasons.append(f"第{page}页 kind 应为 {expected_kind}")
-            missing = [field for field in ("title", "text", "source_excerpt") if not _has_text(card.get(field))]
-            if missing:
-                page_reasons.append("必填字段为空：" + "、".join(missing))
-            elif card["source_excerpt"] not in manuscript["body"]:
-                page_reasons.append("source_excerpt 必须逐字连续摘自已审稿件正文")
-            visual = card.get("visual_brief")
-            if not _valid_visual(card):
-                if not isinstance(visual, dict):
-                    page_reasons.append("visual_brief 必须为对象")
-                else:
-                    absent = [field for field in (*VISUAL_FIELDS, "props") if field not in visual or
-                              (field != "props" and not _has_text(visual.get(field)))]
-                    if absent:
-                        page_reasons.append("visual_brief 字段缺失或为空：" + "、".join(absent))
-                    elif isinstance(visual.get("props"), list) and len(visual["props"]) > 2:
-                        page_reasons.append("visual_brief.props 最多包含两个道具")
-                    elif _has_text(card.get("text")) and card["text"].strip() in " ".join(str(value) for value in visual.values()):
-                        page_reasons.append("visual_brief 不得复制卡片正文")
-                    else:
-                        page_reasons.append("visual_brief 不能包含诊疗场景或结论")
-        if page == 1 and isinstance(card, dict) and _has_text(card.get("title")) and not 10 <= len(card["title"]) <= 18:
-            page_reasons.append("封面标题长度必须为10至18字")
-        if page == len(cards or []) and isinstance(card, dict) and _has_text(card.get("text")):
-            if not all(word in card["text"] for word in ("收藏", "关注")):
-                page_reasons.append("总结页需要收藏提醒和温和关注引导")
-        if page == 1 and isinstance(plan, dict):
-            tags = plan.get("tags")
-            if (not _has_text(plan.get("title")) or not _has_text(plan.get("caption")) or
-                    not isinstance(tags, list) or not 6 <= len(tags) <= 8 or
-                    len({tag.strip().lstrip("#") for tag in tags if _has_text(tag)}) != len(tags)):
-                page_reasons.append("总标题、caption 或标签校验失败，caption 需以互动问题结尾，tags 需6至8个不重复项")
-        if needs_health_notice(manuscript, brief) and page == len(cards or []):
-            all_text = "\n".join(item.get("text", "") for item in cards or [] if isinstance(item, dict))
-            if BOUNDARY not in all_text or not WHEN_TO_SEEK_CARE.search(all_text):
-                page_reasons.append("健康内容必须保留兽医诊疗边界和明确何时就医提示")
-        reasons[str(page)] = page_reasons or ["该页未通过整组规划校验"]
+    plan: dict[str, Any], manuscript: dict[str, Any], brief: dict[str, Any] | None = None
+) -> dict[int, list[str]]:
+    """按页返回修复原因。页数或顺序错误时整组重排，避免错配旧页。"""
+    cards = plan.get("cards")
+    if not isinstance(cards, list) or not cards:
+        return {1: ["缺少卡片，必须提供5或6页"]}
+    if len(cards) not in (5, 6):
+        return {page: ["卡片总数必须为5或6页"] for page in range(1, len(cards) + 1)}
+    if any(
+        not isinstance(card, dict) or type(card.get("page")) is not int or card["page"] != page
+        for page, card in enumerate(cards, 1)
+    ):
+        return {page: ["每页必须是卡片对象，page 从1开始连续递增"] for page in range(1, len(cards) + 1)}
+
+    reasons = {}
+    last = len(cards)
+    for page, card in enumerate(cards, 1):
+        errors = []
+        kind = "cover" if page == 1 else "closing" if page == last else "summary"
+        if card.get("kind") != kind:
+            errors.append(f"第{page}页 kind 应为 {kind}")
+        missing = [field for field in ("title", "text", "source_excerpt") if not _has_text(card.get(field))]
+        if missing:
+            errors.append("必填字段为空：" + "、".join(missing))
+        if _has_text(card.get("source_excerpt")) and card["source_excerpt"] not in manuscript["body"]:
+            errors.append("source_excerpt 必须逐字连续摘自已审稿件正文")
+        visual_error = _visual_error(card)
+        if visual_error:
+            errors.append(visual_error)
+        if page == 1 and _has_text(card.get("title")) and not 10 <= len(card["title"]) <= 18:
+            errors.append("封面标题长度必须为10至18字")
+        if page == last and _has_text(card.get("text")) and not all(word in card["text"] for word in ("收藏", "关注")):
+            errors.append("总结页需要收藏提醒和温和关注引导")
+        if errors:
+            reasons[page] = errors
+
+    if not _has_text(plan.get("title")):
+        reasons.setdefault(1, []).append("总标题不能为空")
+    if not _has_text(plan.get("caption")) or not plan["caption"].rstrip().endswith(("？", "?")):
+        reasons.setdefault(1, []).append("caption 需以互动问题结尾，末尾必须是问号（？或?）")
+    tags = plan.get("tags")
+    if not isinstance(tags, list) or not 6 <= len(tags) <= 8:
+        reasons.setdefault(1, []).append("tags 必须包含6至8个标签")
+    elif not all(_has_text(tag) for tag in tags):
+        reasons.setdefault(1, []).append("tags 中每个标签都必须是非空字符串")
+    elif len({tag.strip().lstrip("#") for tag in tags}) != len(tags):
+        reasons.setdefault(1, []).append("tags 不能重复")
+    if needs_health_notice(manuscript, brief):
+        text = "\n".join(card["text"] for card in cards if _has_text(card.get("text")))
+        if BOUNDARY not in text or not WHEN_TO_SEEK_CARE.search(text):
+            reasons.setdefault(last, []).append("健康内容必须保留兽医诊疗边界和明确何时就医提示")
     return reasons
+
+
+def validate_plan(plan: dict[str, Any], manuscript: dict[str, Any], brief: dict[str, Any] | None = None) -> set[int]:
+    """局部重试只需要失败页码。"""
+    return set(plan_failure_reasons(plan, manuscript, brief))
 
 
 # 离线模式把原文中的物件和动作映射为可画的场景，优先选用具体道具。

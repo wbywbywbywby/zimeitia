@@ -122,6 +122,32 @@ async def test_deepseek_repairs_invalid_card_plan_once(monkeypatch):
         await model.close()
 
 
+@pytest.mark.parametrize(("field", "value", "reason"), [
+    ("caption", "缺少结尾标点", "问号"),
+    ("tags", ["#猫", "#出行", "#准备", "#航空箱", "#安全", " "], "非空字符串"),
+    ("tags", ["#猫", "#出行", "#准备", "#航空箱", "#安全", None], "非空字符串"),
+])
+async def test_deepseek_explains_invalid_caption_and_tags(monkeypatch, field, value, reason):
+    model = make_deepseek_model()
+    brief = {"species": "猫"}
+    manuscript = {"title": "猫咪出行", "body": "准备软垫。保持平稳。检查箱门。", "claims": []}
+    valid = await LocalLLM().plan_xhs(brief, manuscript)
+    requests = []
+
+    async def generate(task, payload):
+        requests.append(payload)
+        return {**valid, field: value} if len(requests) == 1 else valid
+
+    monkeypatch.setattr(model, "_generate_json", generate)
+    try:
+        result = await model.plan_xhs(brief, manuscript)
+        assert result["planning_source"] == "deepseek_repaired"
+        assert requests[1]["failed_pages"] == [1]
+        assert reason in requests[1]["failure_reasons"]["1"][0]
+    finally:
+        await model.close()
+
+
 @pytest.mark.asyncio
 async def test_deepseek_falls_back_after_one_failed_repair(monkeypatch):
     model = make_deepseek_model()
