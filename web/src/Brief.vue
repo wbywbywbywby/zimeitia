@@ -94,7 +94,7 @@ function submit() {
         <h3>参考资料（选填）</h3>
         <button id="add-reference" type="button" :disabled="busy" @click="addReference">添加资料</button>
       </div>
-      <p v-if="references.length" class="muted">仅在核对原文后勾选已核验。普通 operator 角色无权标记已核验。</p>
+      <p v-if="references.length" class="muted">仅在核对原文后勾选已核验。</p>
       <fieldset v-for="(item, index) in references" :key="item.id" class="reference" :disabled="busy"
                 @input="item.error = ''" @invalid.capture="validateReference($event, index)">
         <div class="row between">

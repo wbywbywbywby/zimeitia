@@ -40,10 +40,9 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title="宠物自媒体运营系统服务端",
     version="0.2.0",
-    description="FastAPI + LangGraph + PostgreSQL。个人密钥模式使用 X-Operator-Id 与 X-API-Key，操作角色由服务端指定。自动发布默认使用不联网的测试适配器。",
+    description="FastAPI + LangGraph + PostgreSQL。业务接口使用 X-API-Key。仅在未配置 API_KEY、使用测试发布器且请求来自本机回环地址时免密。自动发布默认使用不联网的测试适配器。",
     responses={
-        401: {"model": ErrorResponse, "description": "操作人凭据无效"},
-        403: {"model": ErrorResponse, "description": "角色或品牌权限不足"},
+        401: {"model": ErrorResponse, "description": "API Key 缺失或无效"},
         404: {"model": ErrorResponse, "description": "目标资源不存在"},
         409: {"model": ErrorResponse, "description": "版本过期或操作与当前状态冲突"},
     },

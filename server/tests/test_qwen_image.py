@@ -34,7 +34,7 @@ async def test_qwen_image_retry(runtime, monkeypatch):
         assert payload["size"] == "1152x1536" and payload["watermark"] is False
         prompts.append(payload["prompt"])
         if len(prompts) == 2:
-            return httpx.Response(503)
+            return httpx.Response(503, json={"code": "ServiceUnavailable", "request_id": "gen-2"})
         return httpx.Response(200, json={"data": [{"url": "https://images.example.org/card.png"}]})
 
     await generator.client.aclose()
@@ -56,6 +56,7 @@ async def test_qwen_image_retry(runtime, monkeypatch):
         result = await service.build(*args)
         assert result["status"] == "failed"
         assert result["failed_pages"] == [2]
+        assert result["error"]["reasons"]["2"] == "生图请求失败（HTTP 503，错误码 ServiceUnavailable，请求 ID gen-2）"
         assert len(prompts) == 5
         assert "航空箱" in prompts[1] and "准备航空箱。" not in prompts[1]
         retried = await service.build(*args, previous=result)
@@ -102,6 +103,45 @@ async def test_wan_native_request_and_timeout():
         assert (await generator.generate("无文字插画")).size == (16, 20)
     finally:
         await generator.client.aclose()
+
+
+@pytest.mark.parametrize(("failure", "expected"), [
+    ("gateway", "生图请求失败（HTTP 403，错误码 AccessDenied，请求 ID gen-1）"),
+    ("compatible", "生图请求失败（HTTP 403，错误码 access_denied，请求 ID gen-2）"),
+    ("html", "生图请求失败（HTTP 403）"),
+    ("download", "图片下载请求失败（HTTP 403，请求 ID oss-1，生图请求 ID gen-3）"),
+    ("gen_timeout", "生图超时，请重试"),
+    ("download_timeout", "图片下载超时，请重试"),
+])
+async def test_image_error_stage_and_request_ids(failure, expected):
+    settings = Settings(_env_file=None, DASHSCOPE_API_KEY="test-only")
+    generator = QwenImage(settings)
+    url = "https://images.example.org/card.png?signature=private"
+    calls = []
+
+    def respond(request):
+        calls.append(request.method)
+        if request.method == "GET":
+            assert "Authorization" not in request.headers
+            if failure == "download_timeout":
+                raise httpx.ReadTimeout("下载超时", request=request)
+            return httpx.Response(403, headers={"x-oss-request-id": "oss-1"}, text=url)
+        if failure == "gen_timeout":
+            raise httpx.ReadTimeout("生图超时", request=request)
+        if failure == "gateway":
+            return httpx.Response(403, json={"code": "AccessDenied", "request_id": "gen-1", "message": "test-only"})
+        if failure == "compatible":
+            return httpx.Response(403, headers={"x-request-id": "gen-2"}, json={"error": {"code": "access_denied"}})
+        if failure == "html":
+            return httpx.Response(403, text="<html>test-only</html>")
+        return httpx.Response(200, json={"request_id": "gen-3", "data": [{"url": url}]})
+
+    await generator.client.aclose()
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as generator.client:
+        with pytest.raises(ValueError) as exc:
+            await generator.generate("测试插画")
+    assert str(exc.value) == expected
+    assert calls == (["POST", "GET"] if failure.startswith("download") else ["POST"])
 
 
 def test_image_provider_without_key_or_forced_local():

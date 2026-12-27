@@ -1,7 +1,7 @@
 """
 文本模型接口与两种实现。
 
-LocalLLM 用固定文案和模板完成离线演示。OpenAICompatibleLLM 使用 core/prompts/ 中的提示词，
+LocalLLM 用固定文案和模板完成离线演示。OpenAICompatibleLLM 使用核心模块 prompts.py 中的提示词，
 向外部模型提交 JSON 请求。两者都提供选题、写稿和小红书卡片规划。
 """
 
@@ -12,12 +12,9 @@ from typing import Any, Protocol
 import httpx
 
 from app.config import Settings
+from app.core import prompts
 from app.core.clinical import HEALTH_TOPIC, strip_generic_advice
 from app.core.errors import DomainError
-from app.core.prompts.editor import EDITOR_SYSTEM
-from app.core.prompts.topics import GENERATE_TOPICS
-from app.core.prompts.draft import WRITE_DRAFT
-from app.core.prompts.xiaohongshu import PLAN_XHS
 
 
 def compact_summary(text: str, limit: int = 108) -> str:
@@ -257,7 +254,7 @@ class OpenAICompatibleLLM:
             "temperature": 0 if self.deepseek else 0.4,
             "response_format": {"type": "json_object"},
             "messages": [
-                {"role": "system", "content": EDITOR_SYSTEM},
+                {"role": "system", "content": prompts.EDITOR_SYSTEM},
                 {"role": "user", "content": json.dumps({"task": task, "input": payload}, ensure_ascii=False, default=str)},
             ],
         }
@@ -309,7 +306,7 @@ class OpenAICompatibleLLM:
         Returns:
             模型生成的候选题列表。
         """
-        data = await self._generate_json(GENERATE_TOPICS, {"brief": brief, "previous_titles": previous_titles, "batch_no": batch_no})
+        data = await self._generate_json(prompts.GENERATE_TOPICS, {"brief": brief, "previous_titles": previous_titles, "batch_no": batch_no})
         topics = data.get("topics")
         if not isinstance(topics, list) or len(topics) < 2 or not all(
             _has_text(item, "title", "angle", "reason") for item in topics
@@ -332,7 +329,7 @@ class OpenAICompatibleLLM:
         """
         # 改稿只发送内容和主张，内部版本状态及核查记录留在本地。
         previous = {k: parent[k] for k in ("title", "body", "claims")} if parent else None
-        data = await self._generate_json(WRITE_DRAFT, {"brief": brief, "topic": topic, "feedback": feedback, "parent": previous})
+        data = await self._generate_json(prompts.WRITE_DRAFT, {"brief": brief, "topic": topic, "feedback": feedback, "parent": previous})
         claims = data.get("claims")
         if not _has_text(data, "title", "body") or not isinstance(claims, list) or not all(
             _has_text(item, "id", "text", "risk") for item in claims
@@ -372,13 +369,13 @@ class OpenAICompatibleLLM:
             return plan
 
         source = "deepseek" if self.deepseek else self.model
-        plan = normalize(await self._generate_json(PLAN_XHS, {"brief": brief, "manuscript": manuscript}))
+        plan = normalize(await self._generate_json(prompts.PLAN_XHS, {"brief": brief, "manuscript": manuscript}))
         reasons = plan_failure_reasons(plan, manuscript, brief)
         if not reasons:
             return {**plan, "planning_source": source}
 
         repair_task = (
-            PLAN_XHS + " 上一版未通过校验，请只修复指定问题并返回完整的新 JSON 计划。"
+            prompts.PLAN_XHS + " 上一版未通过校验，请只修复指定问题并返回完整的新 JSON 计划。"
             "不能更改已审稿件事实，source_excerpt 必须继续逐字摘自正文。"
         )
         repaired = normalize(await self._generate_json(repair_task, {

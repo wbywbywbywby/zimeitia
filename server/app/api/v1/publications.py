@@ -10,7 +10,7 @@ from app.api.schemas import responses
 from fastapi import APIRouter, Depends
 from fastapi.responses import FileResponse
 
-from app.api.dependencies import Operator, current_operator, get_runtime, get_services
+from app.api.dependencies import current_operator, get_runtime, get_services
 from app.api.schemas.requests import BackfillInput, ReplanInput
 from app.bootstrap import Runtime
 from app.core.services.container import Services
@@ -47,38 +47,38 @@ async def publication(publication_id: str, services: Services = Depends(get_serv
 
 
 @router.post("/publications/{publication_id}/export", status_code=201, summary="导出 ZIP；不会调用任何自动发布接口", response_model=responses.Export)
-async def export(publication_id: str, operator: Operator = Depends(current_operator), services: Services = Depends(get_services)):
+async def export(publication_id: str, operator_id: str = Depends(current_operator), services: Services = Depends(get_services)):
     """
     导出指定渠道的手动发布素材。
 
     Args:
         publication_id: 单个渠道的发布记录编号。
-        operator: 由身份依赖解析出的操作人及权限。
+        operator_id: 服务端提供的固定审计标识。
         services: 运行环境提供的业务服务集合。
 
     Returns:
         ZIP 文件信息、下载地址及是否重复导出。
     """
-    result = await services.publishing.export(publication_id, operator.id)
+    result = await services.publishing.export(publication_id, operator_id)
     result["download_url"] = f"/api/v1/assets/{result['asset']['id']}/download"
     return result
 
 
 @router.post("/publications/{publication_id}/backfill", summary="按渠道回填人工发布后的作品链接", response_model=responses.Publication)
-async def backfill(publication_id: str, data: BackfillInput, operator: Operator = Depends(current_operator), services: Services = Depends(get_services)):
+async def backfill(publication_id: str, data: BackfillInput, operator_id: str = Depends(current_operator), services: Services = Depends(get_services)):
     """
     保存手动发布的作品地址，校验链接和渠道是否匹配。
 
     Args:
         publication_id: 单个渠道的发布记录编号。
         data: 经过接口模型校验的请求体。
-        operator: 由身份依赖解析出的操作人及权限。
+        operator_id: 服务端提供的固定审计标识。
         services: 运行环境提供的业务服务集合。
 
     Returns:
         更新后的渠道发布记录。
     """
-    return await services.publishing.backfill(publication_id, data.url, operator.id)
+    return await services.publishing.backfill(publication_id, data.url, operator_id)
 
 
 @router.post("/publications/{publication_id}/retry", status_code=202, summary="仅重试明确失败且平台未受理的渠道", response_model=responses.Queued)
@@ -94,9 +94,9 @@ async def receipt(publication_id: str, services: Services = Depends(get_services
 
 
 @router.post("/projects/{project_id}/releases/{release_id}/replan", status_code=202, summary="内容或账号变化后作废旧确认并重新预览", response_model=responses.Queued)
-async def replan(project_id: str, release_id: str, data: ReplanInput, operator: Operator = Depends(current_operator), services: Services = Depends(get_services)):
+async def replan(project_id: str, release_id: str, data: ReplanInput, operator_id: str = Depends(current_operator), services: Services = Depends(get_services)):
     """内容或账号变化后重新开始预览确认。"""
-    return await services.publishing.request_replan(project_id, release_id, data.reason, operator.id)
+    return await services.publishing.request_replan(project_id, release_id, data.reason, operator_id)
 
 
 @router.get("/assets/{asset_id}/download", summary="下载实际图片、HTML、Markdown 或 ZIP 文件")

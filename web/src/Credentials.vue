@@ -6,18 +6,15 @@ import { getCredentials, setCredentials } from './api'
 defineProps({ busy: Boolean })
 const emit = defineEmits(['change'])
 const dialog = ref(null)
-const operatorId = ref('')
 const apiKey = ref('')
 
 function open() {
-  const saved = getCredentials()
-  operatorId.value = saved.operatorId || ''
-  apiKey.value = saved.apiKey || ''
+  apiKey.value = getCredentials().apiKey || ''
   dialog.value.showModal()
 }
 
 function save(clear = false) {
-  setCredentials(clear ? '' : operatorId.value.trim(), clear ? '' : apiKey.value)
+  setCredentials(clear ? '' : apiKey.value)
   dialog.value.close()
   emit('change')
 }
@@ -31,10 +28,7 @@ function save(clear = false) {
         <h2 id="credentials-title">访问凭据</h2>
         <button class="ghost" type="button" aria-label="关闭" @click="dialog.close()"><X /></button>
       </div>
-      <p class="muted">仅在当前标签页保存。本地服务未启用鉴权时可留空。</p>
-      <label>操作人编号（X-Operator-Id）
-        <input id="operator-id" v-model="operatorId" autocomplete="off">
-      </label>
+      <p class="muted">仅在当前标签页保存。服务端未配置 API Key、使用测试发布模式且请求来自本机回环地址时可留空。</p>
       <label>API Key（X-API-Key）
         <input id="api-key" v-model="apiKey" type="password" autocomplete="new-password">
       </label>

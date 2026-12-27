@@ -152,3 +152,35 @@ async def test_worker_lease_and_decision_replay(client, runtime, monkeypatch):
     assert accepted.status_code == repeated.status_code == 202
     assert repeated.json()["duplicate"]
     assert repeated.json()["job_id"] == accepted.json()["job_id"]
+
+@pytest.mark.parametrize("old_operator", ["local-development", "service-account", "legacy-editor"])
+async def test_legacy_decision_replay_preserves_audit_and_job(client, runtime, old_operator):
+    """升级后重试旧决定，复用原任务并保留原操作人。"""
+    from conftest import create_project, drain_worker, progress
+
+    project_id = await create_project(client)
+    await drain_worker(runtime)
+    task = (await progress(client, project_id))["pending_action"]
+    batch = (await runtime.services.topics.list_batches(project_id))[0]
+    payload = {"action": "select", "batch_id": batch["id"], "topic_id": batch["topics"][0]["id"]}
+    original = await runtime.services.reviews.submit(
+        project_id, task["id"], "select", payload, old_operator,
+        runtime.services.topics.validator("select", payload),
+    )
+    assert await drain_worker(runtime) == 1
+    history = await runtime.services.reviews.history(project_id)
+    assert history[0]["operator_id"] == old_operator
+    job = await runtime.services.projects.get_job(original["job_id"])
+    assert job["status"] == "succeeded"
+
+    path = f"/api/v1/projects/{project_id}/topics/{task['id']}/decision"
+    repeated = await client.post(path, json=payload)
+    assert repeated.status_code == 202, repeated.text
+    assert repeated.json() == {**original, "status": "already_accepted", "duplicate": True}
+
+    changed = await client.post(path, json={**payload, "topic_id": batch["topics"][1]["id"]})
+    assert changed.status_code == 409
+    assert changed.json()["error"]["code"] == "stale_review_task"
+    assert await drain_worker(runtime) == 0
+    assert await runtime.services.reviews.history(project_id) == history
+    assert await runtime.services.projects.get_job(original["job_id"]) == job

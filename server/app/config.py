@@ -10,19 +10,13 @@ from pathlib import Path
 
 from typing import Literal
 
-from pydantic import BaseModel, Field, SecretStr, field_validator
+from pydantic import BaseModel, Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class WechatAccount(BaseModel):
     access_token: SecretStr
     thumb_media_id: str
-
-
-class OperatorCredential(BaseModel):
-    key: SecretStr
-    role: Literal["operator", "veterinary", "admin"] = "operator"
-    brand_ids: list[str] | None = None
 
 
 class Settings(BaseSettings):
@@ -40,25 +34,8 @@ class Settings(BaseSettings):
     storage_path: Path = Field(default=Path("var/storage"), alias="STORAGE_PATH")
     card_template_path: Path | None = Field(default=None, alias="CARD_TEMPLATE_PATH")
     font_path: Path = Field(default=Path(r"C:\Windows\Fonts\msyh.ttc"), alias="FONT_PATH")
-    # 接入层身份配置。配置个人密钥后优先按操作人编号验证。
+    # 单一 API Key。留空时仅允许测试发布模式下的本机回环请求。
     api_key: str | None = Field(default=None, alias="API_KEY")
-    operator_keys: dict[str, OperatorCredential] = Field(default_factory=dict, alias="OPERATOR_KEYS")
-    @field_validator("operator_keys")
-    @classmethod
-    def distinct_personal_keys(cls, operators):
-        """
-        校验个人访问密钥。
-
-        Args:
-            operators: 按操作人编号组织的个人凭据。
-
-        Returns:
-            每个操作人都使用独立且非空密钥时返回原配置，否则抛出 ValueError。
-        """
-        keys = [operator.key.get_secret_value() for operator in operators.values()]
-        if any(not key.strip() for key in keys) or len(set(keys)) != len(keys):
-            raise ValueError("每个操作人都需要独立且非空的密钥")
-        return operators
 
     # auto 在密钥为空时使用本地模板，有密钥时调用配置的文本接口。
     llm_provider: Literal["local", "auto", "openai_compatible"] = Field(default="local", alias="LLM_PROVIDER")

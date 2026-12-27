@@ -46,8 +46,10 @@ async def runtime(tmp_path) -> AsyncIterator[Runtime]:
         cursor = await connection.execute("SELECT current_database()")
         if (await cursor.fetchone())[0] != "zimeitiai_test":
             pytest.fail("集成测试仅允许清理专用数据库 zimeitiai_test")
-    settings = Settings(database_dsn=TEST_DSN, storage_path=tmp_path / "storage", llm_provider="local", publisher_provider="test",
-                        DASHSCOPE_API_KEY="")
+    settings = Settings(
+        _env_file=None, database_dsn=TEST_DSN, storage_path=tmp_path / "storage",
+        API_KEY=None, LLM_PROVIDER="local", IMAGE_PROVIDER="local", PUBLISHER_PROVIDER="test",
+    )
     runtime = await create_runtime(settings)
     await runtime.db.execute("TRUNCATE brands CASCADE")
     await runtime.db.execute("TRUNCATE checkpoints, checkpoint_writes, checkpoint_blobs CASCADE")
@@ -61,7 +63,7 @@ async def runtime(tmp_path) -> AsyncIterator[Runtime]:
 async def client(runtime: Runtime) -> AsyncIterator[httpx.AsyncClient]:
     app.state.runtime = runtime
     transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://test", headers={"X-Operator-Id": "test-operator"}) as client:
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
         yield client
 
 

@@ -122,7 +122,7 @@ class ReviewService:
         """
         校验并登记人工决定，同时安排工作流恢复。
 
-        在事务中锁定线程和待办，检查目标、操作权限及重复提交。
+        在事务中锁定线程和待办，检查目标、允许的操作及重复提交。
         决定、后台任务和项目状态一起提交，避免恢复任务丢失。
 
         Args:
@@ -130,11 +130,11 @@ class ReviewService:
             task_id: 待办编号，用来定位这一次人工操作。
             action: 本次操作的名称。
             payload: 待办展示数据或本次用户提交的操作字段。
-            operator_id: 由服务端确认的操作人编号。
+            operator_id: 首次提交时记录的审计标识，重试时保留原值。
             validator: 当前业务操作的异步校验函数，可省略。
 
         Returns:
-            决定编号、后台任务编号、是否重复及接收状态。原样重交会返回原决定。
+            决定编号、后台任务编号、是否重复及接收状态。同一待办的动作和请求内容一致时返回原决定。
         """
         async with self.db.transaction() as conn:
             run = await conn.execute("SELECT thread_id FROM workflow_runs WHERE project_id = %s FOR UPDATE", (project_id,))
@@ -147,8 +147,8 @@ class ReviewService:
             if task["status"] != "pending":
                 old = await conn.execute("SELECT * FROM review_decisions WHERE review_task_id = %s", (task_id,))
                 old_decision = await old.fetchone()
-                # 网络重试可能把同一个决定再送一次，原样重交时返回原结果。
-                if old_decision and old_decision["action"] == action and old_decision["payload"] == payload and old_decision["operator_id"] == operator_id:
+                # 旧版操作人标识仅用于审计，升级后原样重试仍复用原决定和任务。
+                if old_decision and old_decision["action"] == action and old_decision["payload"] == payload:
                     job = await conn.execute(
                         "SELECT id FROM jobs WHERE payload->'decision'->>'decision_id' = %s ORDER BY created_at DESC LIMIT 1",
                         (old_decision["id"],),

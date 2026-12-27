@@ -2,7 +2,6 @@
 
 from datetime import datetime
 
-from app.config import Settings
 from conftest import TEST_BRIEF, drain_worker, progress
 
 
@@ -12,13 +11,6 @@ BRANDS = "/api/v1/brands"
 
 async def test_postgres_project_and_brand_lists(client, runtime):
     brief = {**TEST_BRIEF, "requirements": "写一份带猫出门的准备清单"}
-    runtime.settings.operator_keys = Settings(_env_file=None, OPERATOR_KEYS={
-        "admin": {"key": "test-admin", "role": "admin"},
-        "editor": {"key": "test-editor", "brand_ids": []},
-    }).operator_keys
-    for path in (PROJECTS, BRANDS):
-        assert (await client.get(path)).status_code == 401
-    client.headers.update({"X-Operator-Id": "admin", "X-API-Key": "test-admin"})
 
     async def create(**brand):
         response = await client.post(PROJECTS, json={"brief": brief, **brand})
@@ -65,21 +57,13 @@ async def test_postgres_project_and_brand_lists(client, runtime):
     brands = await items(BRANDS)
     assert {item["id"]: item["name"] for item in brands} == {brand_id: "甲品牌", other["brand_id"]: "乙品牌"}
 
-    client.headers.update({"X-Operator-Id": "editor", "X-API-Key": "test-editor"})
-    assert await items(PROJECTS) == []
-    assert await items(BRANDS) == []
-    runtime.settings.operator_keys["editor"].brand_ids = [brand_id]
-    assert await items(PROJECTS) == rows[:1]
-    assert await items(BRANDS) == [{"id": brand_id, "name": "甲品牌"}]
-    denied = await client.get(PROJECTS, params={"brand_id": other["brand_id"]})
-    assert denied.status_code == 403 and denied.json()["error"]["code"] == "forbidden"
-    assert (await client.get(f"{PROJECTS}/{other['project_id']}")).status_code == 403
-    denied = await client.post(PROJECTS, json={"brief": brief, "brand_name": "新品牌"})
-    assert denied.status_code == 403 and "请选择" in denied.json()["error"]["message"]
+    assert await items(PROJECTS, brand_id="missing-brand") == []
+    assert (await client.get(f"{PROJECTS}/{other['project_id']}")).status_code == 200
+    reviews = await items(f"{PROJECTS}/{first_id}/reviews")
+    assert [review["operator_id"] for review in reviews] == ["local-operator"]
 
     reused = await create(brand_id=brand_id)
     assert reused["brand_id"] == brand_id
     await drain_worker(runtime)
     assert [row["id"] for row in await items(PROJECTS, brand_id=brand_id)] == [reused["project_id"], first_id]
-    client.headers.update({"X-Operator-Id": "admin", "X-API-Key": "test-admin"})
     assert await items(BRANDS) == brands

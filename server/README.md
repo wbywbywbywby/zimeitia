@@ -95,7 +95,7 @@ try {
 uv run pytest -q
 
 # 在线验收：真实 API 进程 + 真实 Worker 进程跑通完整流程并导出实际文件
-# （先启动 API 与 Worker，再运行脚本）
+# 先启动 API 与 Worker。启用鉴权时在当前终端设置与服务端一致的 API_KEY。
 uv run python scripts\live_acceptance.py
 ```
 
@@ -107,15 +107,17 @@ uv run python scripts\live_acceptance.py
 | `STORAGE_PATH` | 图片、排版稿、导出文件目录（数据库存相对路径与校验值） |
 | `LLM_PROVIDER` | `auto` 按密钥是否填写选择模型，local 强制离线，openai_compatible 要求提供 LLM_API_KEY |
 | `PUBLISHER_PROVIDER` | `test` 为进程内测试平台，验收默认，不调用发布接口。文字和生图服务独立配置。`official` 正式通道需要相应平台凭证及适配支持。 |
-| `API_KEY` | 兼容共享服务账号，审计统一记录 service-account。个人操作请用 OPERATOR_KEYS |
+| `API_KEY` | 业务接口使用单一密钥，通过 `X-API-Key` 请求头传入，审计统一记录 `local-operator`。 |
 
-个人凭据通过环境变量 `OPERATOR_KEYS` 注入，例如 `{"editor":{"key":"替换为个人密钥","role":"operator","brand_ids":["已有品牌ID"]}}`。请求同时传 X-Operator-Id 和 X-API-Key，服务端决定角色。省略 brand_ids 表示可访问所有品牌。veterinary 和 admin 可核验资料。仅在本机回环地址和测试发布模式下允许无密钥开发身份。
+配置 `API_KEY` 后，每个业务请求都必须携带匹配的密钥。仅当密钥为空、`PUBLISHER_PROVIDER=test` 且请求来自本机回环地址（`127.0.0.1` 或 `::1`）时允许免密。其他未通过鉴权的请求返回 HTTP 401。健康检查 `/health` 可直接访问。
+
+品牌列表返回全部品牌，项目列表可按 `brand_id`、`status` 和 `limit` 查询。创建项目和补证时，核对原文后可勾选已核验。系统保留 `verified` 标记并按原有证据规则核查。
 
 ## 接口与业务约定
 
 - 创建任务返回任务、线程与后台任务标识；Worker 领取任务后启动工作流。
 - 人工选择、审核、重试、发布决定写入待办后暂停；Worker 用原 `thread_id` 与 `Command(resume=...)` 恢复。
-- 同一待办只接受一次有效决定，重复提交返回 `already_accepted`，旧页面审批新版返回 409 `stale_*`。
+- 同一待办只接受一次有效决定。原样重试返回 `already_accepted` 和原决定、任务编号，保留首次提交的审计标识。已处理的待办收到不同动作或内容时返回 409 `stale_review_task`。
 - 所有涉及诊疗的主张必须关联已核验兽医资料；模型链接只能作为待核资料。
 - 两份成品来自同一已审版本；单页失败重试只补失败页，保留成功页与另一渠道成品。
 - 手动发布只导出，不调用平台接口；按渠道回填链接。自动发布须完整预览并明确确认，执行前再次核对版本、确认记录与账号授权。

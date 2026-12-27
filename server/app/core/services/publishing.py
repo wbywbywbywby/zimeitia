@@ -48,13 +48,14 @@ def validate_account(channel, account, provider):
             "platform_authorization_missing", f"{channel} 目标账号未授权，可选择手动导出", status_code=422)
 
 
-def matches_targets(snapshot, plan):
-    return snapshot["channels"] == plan["channels"] and snapshot["account_ids"] == plan["account_ids"]
-
-
-def matches_products(snapshot, release):
-    return (snapshot["xhs_product_id"] == release["xhs_product_id"]
-            and snapshot["wechat_product_id"] == release["wechat_product_id"])
+def snapshot_mismatch(snapshot, plan, release) -> str | None:
+    """核对已确认的渠道、账号和两份成品，返回失效原因。"""
+    if snapshot["channels"] != plan["channels"] or snapshot["account_ids"] != plan["account_ids"]:
+        return "渠道或账号已变化，旧确认不能继续使用"
+    if (snapshot["xhs_product_id"] != release["xhs_product_id"]
+            or snapshot["wechat_product_id"] != release["wechat_product_id"]):
+        return "成品已变化，旧确认不能继续使用"
+    return None
 
 
 def build_archive(preview, publication, storage: FileStorage) -> bytes:
@@ -249,10 +250,11 @@ class PublishingService:
                 confirmation = await cursor.fetchone()
                 require(confirmation is not None, "stale_publish_confirmation", "自动发布确认已失效")
                 snapshot = confirmation["plan_snapshot"]
-                require(matches_targets(snapshot, plan), "stale_publish_confirmation", "渠道或账号已变化，旧确认不能继续使用")
                 cursor = await conn.execute("SELECT xhs_product_id, wechat_product_id FROM releases WHERE id = %s", (release_id,))
                 current = await cursor.fetchone()
-                require(matches_products(snapshot, current), "stale_publish_confirmation", "成品已变化，旧确认不能继续使用")
+                mismatch = snapshot_mismatch(snapshot, plan, current)
+                if mismatch:
+                    raise DomainError("stale_publish_confirmation", mismatch)
             for channel in plan["channels"]:
                 account_id = plan["account_ids"].get(channel)
                 cursor = await conn.execute(
@@ -419,8 +421,7 @@ class PublishingService:
         )
         preview = await self.preview(publication["release_id"])
         if (
-            not matches_targets(snapshot, plan)
-            or not matches_products(snapshot, preview)
+            snapshot_mismatch(snapshot, plan, preview)
             or channel not in snapshot["channels"]
             or not account_id or snapshot["account_ids"].get(channel) != account_id
             or not account

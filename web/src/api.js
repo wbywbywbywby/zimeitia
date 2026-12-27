@@ -2,18 +2,18 @@ export const storage = 'studio:' + (import.meta.env.VITE_API_ORIGIN || 'http://1
 const credentialsKey = storage + ':credentials'
 
 export function getCredentials() {
-  return JSON.parse(sessionStorage.getItem(credentialsKey) || '{}')
+  const { apiKey } = JSON.parse(sessionStorage.getItem(credentialsKey) || '{}')
+  return { apiKey }
 }
 
-export function setCredentials(operatorId, apiKey) {
-  if (operatorId || apiKey) sessionStorage.setItem(credentialsKey, JSON.stringify({ operatorId, apiKey }))
+export function setCredentials(apiKey) {
+  if (apiKey) sessionStorage.setItem(credentialsKey, JSON.stringify({ apiKey }))
   else sessionStorage.removeItem(credentialsKey)
 }
 
 async function request(path, body, signal) {
-  const { operatorId, apiKey } = getCredentials()
+  const { apiKey } = getCredentials()
   const headers = {}
-  if (operatorId) headers['X-Operator-Id'] = operatorId
   if (apiKey) headers['X-API-Key'] = apiKey
   const options = { headers, signal, cache: 'no-store' }
   if (body !== undefined) {
@@ -27,9 +27,6 @@ async function request(path, body, signal) {
     const detail = data?.detail?.[0]
     let message = data?.error?.message || detail?.msg?.replace(/^Value error, /, '') || '请求失败（HTTP ' + response.status + '）'
     if (response.status === 401) message = '凭据无效或未填写'
-    if (response.status === 403 && body?.action === 'supplement' && body.sources?.some(item => item.source.verified)) {
-      message = '核验资料需要 veterinary 或 admin 权限'
-    }
     const error = new Error(message)
     error.status = response.status
     const location = detail?.loc || []
@@ -37,9 +34,6 @@ async function request(path, body, signal) {
     if (index >= 0) {
       error.referenceIndex = location[index + 1]
       error.field = location[index + 2]
-    } else if (body?.brief && data?.error?.details?.source_index !== undefined) {
-      error.referenceIndex = data.error.details.source_index
-      error.field = 'verified'
     }
     throw error
   }

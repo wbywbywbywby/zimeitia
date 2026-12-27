@@ -7,7 +7,7 @@
 from app.api.schemas import responses
 from fastapi import APIRouter, Depends, Query
 
-from app.api.dependencies import Operator, check_verified_sources, current_operator, get_services
+from app.api.dependencies import current_operator, get_services
 from app.api.schemas.requests import ProjectCreate, ProjectCreated
 from app.core.errors import DomainError
 from app.core.services.container import Services
@@ -21,43 +21,30 @@ async def list_projects(
     status: str | None = Query(None, min_length=1),
     brand_id: str | None = Query(None, min_length=1),
     limit: int = Query(50, ge=1, le=100),
-    operator: Operator = Depends(current_operator),
     services: Services = Depends(get_services),
 ):
-    """仅返回当前操作人可访问的项目，按最近更新时间降序排列。"""
-    brand_ids = operator.brand_ids
-    if brand_id is not None:
-        if brand_ids is not None and brand_id not in brand_ids:
-            raise DomainError("forbidden", "无权访问该品牌资源", status_code=403)
-        brand_ids = [brand_id]
-    return {"items": await services.projects.list_projects(brand_ids, status, limit)}
+    """按可选品牌和状态筛选项目，按最近更新时间降序返回指定数量的摘要。"""
+    return {"items": await services.projects.list_projects(brand_id, status, limit)}
 
 
 @router.get("/brands", response_model=responses.Items[responses.Brand], summary="列出可用品牌")
-async def list_brands(operator: Operator = Depends(current_operator), services: Services = Depends(get_services)):
-    """列出创建创作任务时可复用的品牌。"""
-    return {"items": await services.projects.list_brands(operator.brand_ids)}
+async def list_brands(services: Services = Depends(get_services)):
+    """列出全部可复用品牌。"""
+    return {"items": await services.projects.list_brands()}
 
 
 @router.post("/projects", response_model=ProjectCreated, status_code=202, summary="创建创作任务并交给 Worker")
-async def create_project(data: ProjectCreate, operator: Operator = Depends(current_operator), services: Services = Depends(get_services)):
+async def create_project(data: ProjectCreate, services: Services = Depends(get_services)):
     """
-    创建创作任务并排入后台队列。
+    创建创作任务并排入后台队列，保留参考资料的核验标记。
 
     Args:
         data: 创作要求以及已有品牌编号或新品牌名称。
-        operator: 由身份依赖解析出的操作人及权限。
         services: 运行环境提供的业务服务集合。
 
     Returns:
         品牌、项目、工作流线程和任务编号。HTTP 202 表示已接收。
     """
-    if operator.brand_ids is not None:
-        if data.brand_id is None:
-            raise DomainError("forbidden", "当前账号不能新建品牌，请选择有权访问的品牌", status_code=403)
-        if data.brand_id not in operator.brand_ids:
-            raise DomainError("forbidden", "请选择有权访问的品牌", status_code=403)
-    check_verified_sources(operator, data.brief.references)
     brief = data.brief.model_dump()
     return await services.projects.create(brief, data.brand_name, brand_id=data.brand_id)
 

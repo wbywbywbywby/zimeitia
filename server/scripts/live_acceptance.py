@@ -3,6 +3,7 @@ HTTP 端到端验收脚本。
 
 连接已经运行的服务，要求使用测试发布器。验证选题、退稿、修订、批准、双渠道预览、
 手动导出及单个渠道回填。可通过 ACCEPTANCE_BASE_URL 指定测试地址。
+配置密钥时通过环境变量 API_KEY 提供请求凭据，本机免密时留空。
 """
 
 import asyncio
@@ -16,7 +17,8 @@ from PIL import Image
 
 
 BASE = os.getenv("ACCEPTANCE_BASE_URL", "http://127.0.0.1:8000")
-HEADERS = {"X-Operator-Id": "acceptance-operator"}
+API_KEY = os.getenv("API_KEY")
+HEADERS = {"X-API-Key": API_KEY} if API_KEY else {}
 
 
 async def wait_for(client: httpx.AsyncClient, project_id: str, task_type: str, timeout: float = 90.0) -> dict:

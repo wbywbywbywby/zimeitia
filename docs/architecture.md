@@ -35,7 +35,7 @@ flowchart TD
 | 层级 | 技术与代码位置 | 主要职责 | 运营退回第 1 版稿件时 |
 | --- | --- | --- | --- |
 | L1 表现层 | 前端工作台 `web/src/` | 展示候选选题、版本差异、审核待办、两份成品及发布结果 | 提交待办 ID、版本 ID 和修改意见 |
-| L2 接入层 | Python、FastAPI `server/app/api/` | 处理 HTTP、身份权限、请求校验、任务登记和进度查询，可选 WebSocket 推送 | 校验操作权限和请求参数，调用核心服务登记决定与恢复任务 |
+| L2 接入层 | Python、FastAPI `server/app/api/` | 处理 HTTP、单一 API Key 鉴权、请求校验、任务登记和进度查询，可选 WebSocket 推送 | 校验密钥和请求参数，调用核心服务登记决定与恢复任务 |
 | L3 核心编排层 | Python、LangGraph 1.x `server/app/core/` | 定义状态、节点和流转规则，执行审核、AI 生成、渠道制作与发布规则 | 核对待办和稿件版本，恢复原线程，按意见生成第 2 版并重新核查 |
 | L4 基础设施层 | `server/app/infrastructure/` | 提供本地 PostgreSQL、检查点、任务存取、文本与图像模型接口、渲染、文件存储和平台接口 | 读取第 1 版，调用模型，保存第 2 版和工作流检查点 |
 
@@ -56,7 +56,7 @@ flowchart TD
 | `state.py`、`graph.py`、`runner.py` | 分别定义节点间数据、流程顺序与分支、图的启动和恢复 |
 | `nodes/` | 读取所需状态，调用服务，返回状态变更或等待人工输入 |
 | `services/` | 管理任务和版本，校验待办、资料、审核与发布条件，提供可独立调用的业务操作 |
-| `prompts/`、`tools/` | 管理各生成任务的提示词、资料检索与来源核对工具，具体模型和存储接口由 L4 提供 |
+| `prompts.py`、`tools/` | 管理各生成任务的提示词、资料检索与来源核对工具，具体模型和存储接口由 L4 提供 |
 | `channels/` | 把同一份已审正文加工为小红书图文包和公众号排版稿，检查各渠道成品 |
 
 以小红书制图为例，`build_xhs` 节点读取已审版本，`channels/xiaohongshu/` 决定每一页讲什么，L4 的渲染与存储模块生成并保存图片。节点最终将有序图片 ID 和校验结果写入 `xhs_result`。
@@ -353,7 +353,7 @@ zimeitiai/
 │   │   │   │   ├── decisions.py          接收选题、补证、审核和重试操作
 │   │   │   │   └── publications.py       成品预览、导出、回填、发布确认和结果查询
 │   │   │   ├── schemas/                  HTTP 请求与响应结构
-│   │   │   ├── dependencies.py           身份、权限和服务依赖
+│   │   │   ├── dependencies.py           API Key 鉴权和服务依赖
 │   │   │   └── websocket.py              可选的进度与流式输出
 │   │   ├── core/                         L3 核心编排层
 │   │   │   ├── state.py                  全图统一的 AgentState 定义
@@ -374,7 +374,7 @@ zimeitiai/
 │   │   │   │   ├── evidence.py           主张与证据关联、诊疗内容核查
 │   │   │   │   ├── reviews.py            待办有效性、审批规则、决定登记
 │   │   │   │   └── publishing.py         发布计划、确认校验、任务执行、回填与回执
-│   │   │   ├── prompts/                  按选题、写稿、改稿、卡片摘要管理提示词
+│   │   │   ├── prompts.py                集中管理选题、写稿、改稿、卡片摘要提示词
 │   │   │   ├── tools/                    规划：独立资料工具。目前证据核查在 services/evidence.py
 │   │   │   └── channels/
 │   │   │       ├── xiaohongshu/          卡片规划、图文核对、组装

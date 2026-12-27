@@ -7,7 +7,7 @@
 
 from fastapi import APIRouter, Depends
 
-from app.api.dependencies import Operator, check_verified_sources, current_operator, get_services
+from app.api.dependencies import current_operator, get_services
 from app.api.schemas.requests import DecisionAccepted, DraftDecision, ReleaseDecision, RetryDecision, TopicDecision
 from app.core.errors import require
 from app.core.services.container import Services
@@ -17,7 +17,7 @@ router = APIRouter(prefix="/projects/{project_id}", tags=["人工决定"], depen
 
 
 @router.post("/topics/{task_id}/decision", response_model=DecisionAccepted, status_code=202, summary="选择当前批次题目或换一批")
-async def topic_decision(project_id: str, task_id: str, data: TopicDecision, operator: Operator = Depends(current_operator), services: Services = Depends(get_services)):
+async def topic_decision(project_id: str, task_id: str, data: TopicDecision, operator_id: str = Depends(current_operator), services: Services = Depends(get_services)):
     """
     提交选题决定。选定时必须指定当前批次内的候选题，换一批只需指定批次。
 
@@ -25,38 +25,37 @@ async def topic_decision(project_id: str, task_id: str, data: TopicDecision, ope
         project_id: 本次创作任务的编号。
         task_id: 待办编号，用来定位这一次人工操作。
         data: 当前待办的操作类型及对应的批次、版本或发布参数。
-        operator: 由身份依赖解析出的操作人及权限。
+        operator_id: 服务端提供的固定审计标识。
         services: 运行环境提供的业务服务集合。
 
     Returns:
         决定编号、恢复任务编号及是否重复提交。
     """
     payload = data.model_dump()
-    return await services.reviews.submit(project_id, task_id, data.action, payload, operator.id, services.topics.validator(data.action, payload))
+    return await services.reviews.submit(project_id, task_id, data.action, payload, operator_id, services.topics.validator(data.action, payload))
 
 
 @router.post("/drafts/{task_id}/decision", response_model=DecisionAccepted, status_code=202, summary="批准、退回或补充当前稿件证据")
-async def draft_decision(project_id: str, task_id: str, data: DraftDecision, operator: Operator = Depends(current_operator), services: Services = Depends(get_services)):
+async def draft_decision(project_id: str, task_id: str, data: DraftDecision, operator_id: str = Depends(current_operator), services: Services = Depends(get_services)):
     """
-    提交批准、退稿或补证决定。补证时检查资料核验权限。
+    提交批准、退稿或补证决定。补证时保留提交的资料核验标记。
 
     Args:
         project_id: 本次创作任务的编号。
         task_id: 待办编号，用来定位这一次人工操作。
         data: 当前待办的操作类型及对应的批次、版本或发布参数。
-        operator: 由身份依赖解析出的操作人及权限。
+        operator_id: 服务端提供的固定审计标识。
         services: 运行环境提供的业务服务集合。
 
     Returns:
         已接收的决定及恢复任务信息。
     """
-    check_verified_sources(operator, (item.source for item in data.sources))
     payload = data.model_dump()
-    return await services.reviews.submit(project_id, task_id, data.action, payload, operator.id, services.evidence.validator(data.action, payload))
+    return await services.reviews.submit(project_id, task_id, data.action, payload, operator_id, services.evidence.validator(data.action, payload))
 
 
 @router.post("/retries/{task_id}/decision", response_model=DecisionAccepted, status_code=202, summary="仅重试失败的渠道或图片页")
-async def retry_decision(project_id: str, task_id: str, data: RetryDecision, operator: Operator = Depends(current_operator), services: Services = Depends(get_services)):
+async def retry_decision(project_id: str, task_id: str, data: RetryDecision, operator_id: str = Depends(current_operator), services: Services = Depends(get_services)):
     """
     确认重新制作当前已审版本的失败项。
 
@@ -64,7 +63,7 @@ async def retry_decision(project_id: str, task_id: str, data: RetryDecision, ope
         project_id: 本次创作任务的编号。
         task_id: 待办编号，用来定位这一次人工操作。
         data: 当前待办的操作类型及对应的批次、版本或发布参数。
-        operator: 由身份依赖解析出的操作人及权限。
+        operator_id: 服务端提供的固定审计标识。
         services: 运行环境提供的业务服务集合。
 
     Returns:
@@ -75,11 +74,11 @@ async def retry_decision(project_id: str, task_id: str, data: RetryDecision, ope
         """按待办类型检查决定内容是否有效。"""
         require(payload["approved_version_id"] == task["target_id"], "stale_generation_retry", "重试目标版本已变化")
         return payload
-    return await services.reviews.submit(project_id, task_id, data.action, payload, operator.id, validate)
+    return await services.reviews.submit(project_id, task_id, data.action, payload, operator_id, validate)
 
 
 @router.post("/releases/{task_id}/decision", response_model=DecisionAccepted, status_code=202, summary="预览后选择手动导出或明确确认自动发布")
-async def release_decision(project_id: str, task_id: str, data: ReleaseDecision, operator: Operator = Depends(current_operator), services: Services = Depends(get_services)):
+async def release_decision(project_id: str, task_id: str, data: ReleaseDecision, operator_id: str = Depends(current_operator), services: Services = Depends(get_services)):
     """
     确认发布方式和目标渠道。自动发布需要确认预览产物及目标账号。
 
@@ -87,11 +86,11 @@ async def release_decision(project_id: str, task_id: str, data: ReleaseDecision,
         project_id: 本次创作任务的编号。
         task_id: 待办编号，用来定位这一次人工操作。
         data: 当前待办的操作类型及对应的批次、版本或发布参数。
-        operator: 由身份依赖解析出的操作人及权限。
+        operator_id: 服务端提供的固定审计标识。
         services: 运行环境提供的业务服务集合。
 
     Returns:
         已接收的决定及恢复任务信息。
     """
     payload = data.model_dump()
-    return await services.reviews.submit(project_id, task_id, data.action, payload, operator.id, services.publishing.validator(data.action, payload))
+    return await services.reviews.submit(project_id, task_id, data.action, payload, operator_id, services.publishing.validator(data.action, payload))

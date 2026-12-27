@@ -6,9 +6,9 @@ import httpx
 import pytest
 
 from app.config import Settings
+from app.core import prompts
 from app.core.channels.xiaohongshu.planning import local_plan
 from app.core.errors import DomainError
-from app.core.prompts.xiaohongshu import PLAN_XHS
 from app.infrastructure.models import LocalLLM, build_llm
 from conftest import TEST_BRIEF, drain_worker
 
@@ -87,7 +87,7 @@ async def test_text_flow_with_deepseek(runtime, monkeypatch):
         plan = await model.plan_xhs(TEST_BRIEF, draft)
         assert plan["planning_source"] == "deepseek"
         assert len(requests) == 4
-        assert tasks[-1] == PLAN_XHS
+        assert tasks[-1] == prompts.PLAN_XHS
     finally:
         await model.close()
 
@@ -114,7 +114,7 @@ async def test_deepseek_repairs_invalid_card_plan_once(monkeypatch):
     result = await model.plan_xhs({"species": "猫"}, manuscript)
     try:
         assert len(calls) == 2
-        assert calls[0][0] == PLAN_XHS
+        assert calls[0][0] == prompts.PLAN_XHS
         assert calls[1][1]["failed_pages"] == [2]
         assert "source_excerpt" in calls[1][1]["failure_reasons"]["2"][0]
         assert result["planning_source"] == "deepseek_repaired"

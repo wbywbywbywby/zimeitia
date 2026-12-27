@@ -1,11 +1,38 @@
 """阿里云百炼生图适配器，支持 OpenAI 兼容协议和 DashScope 原生协议。"""
 
 import io
+import re
 
 import httpx
 from PIL import Image, ImageOps
 
 from app.config import Settings
+
+
+def _response_ids(response: httpx.Response, data=None) -> tuple[str | None, str | None]:
+    """提取百炼原生或兼容响应的错误码与请求 ID，避免记录原始报文和签名链接。"""
+    if data is None:
+        try:
+            data = response.json()
+        except (ValueError, httpx.ResponseNotRead):
+            data = {}
+    if not isinstance(data, dict):
+        data = {}
+    error = data.get("error")
+    if not isinstance(error, dict):
+        error = {}
+    code = data.get("code") or error.get("code")
+    request_id = (
+        data.get("request_id") or error.get("request_id") or response.headers.get("x-request-id")
+        or response.headers.get("x-dashscope-request-id") or response.headers.get("x-oss-request-id")
+    )
+
+    def identifier(value):
+        if isinstance(value, (str, int)) and re.fullmatch(r"[a-zA-Z0-9_.:-]{1,128}", str(value)):
+            return str(value)
+        return None
+
+    return identifier(code), identifier(request_id)
 
 
 class QwenImage:
@@ -48,8 +75,10 @@ class QwenImage:
             已加载到内存的图片，供 Pillow 排版。
 
         Raises:
-            ValueError: 接口失败、图片链接无效或图片无法解码。
+            ValueError: 生图或下载失败，提示失败阶段及可用的错误码和请求 ID。
         """
+        stage = "生图"
+        generation_id = None
         try:
             response = await self.client.post(
                 self.endpoint,
@@ -66,8 +95,13 @@ class QwenImage:
             if url.scheme != "https" or not url.host or url.userinfo:
                 raise ValueError("链接无效")
 
+            _, generation_id = _response_ids(response, data)
+            stage = "图片下载"
             # 下载地址由图片服务提供。仅生成请求携带密钥，临时链接也不写入素材记录。
             async with self.client.stream("GET", url, timeout=30.0) as download:
+                if not download.is_success:
+                    # 流式响应关闭前读取错误信息，成功的图片仍按原有大小限制分块下载。
+                    await download.aread()
                 download.raise_for_status()
                 buffer = io.BytesIO()
                 async for chunk in download.aiter_bytes():
@@ -78,9 +112,17 @@ class QwenImage:
             with Image.open(buffer) as image:
                 return ImageOps.exif_transpose(image).convert("RGB")
         except httpx.TimeoutException:
-            raise ValueError("图片生成或下载超时，请重试") from None
+            raise ValueError(f"{stage}超时，请重试") from None
         except httpx.HTTPStatusError as exc:
-            raise ValueError(f"图片服务请求失败（HTTP {exc.response.status_code}）") from None
+            code, request_id = _response_ids(exc.response)
+            details = [f"HTTP {exc.response.status_code}"]
+            if code:
+                details.append(f"错误码 {code}")
+            if request_id:
+                details.append(f"请求 ID {request_id}")
+            if generation_id and generation_id != request_id:
+                details.append(f"生图请求 ID {generation_id}")
+            raise ValueError(f"{stage}请求失败（{'，'.join(details)}）") from None
         except (httpx.HTTPError, httpx.InvalidURL, KeyError, IndexError, StopIteration, TypeError, ValueError,
                 OSError, Image.DecompressionBombError):
-            raise ValueError("图片服务连接失败或返回的图片无效") from None
+            raise ValueError(f"{stage}失败，连接异常或返回内容无效") from None
