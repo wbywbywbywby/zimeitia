@@ -44,7 +44,10 @@ async def test_text_flow_with_deepseek(runtime, monkeypatch):
             result = {"title": "猫咪出行", "body": "# 猫咪出行\n\n## 准备\n\n带上软垫。\n\n## 途中\n\n保持平稳。建议咨询专业人士。本文仅供参考。",
                       "claims": [{"id": "claim-1", "text": "带上软垫。", "risk": "medical"},
                                  {"id": "claim-2", "text": "建议咨询专业人士。", "risk": "medical"}]}
-        return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(result)}}]})
+        return httpx.Response(200, json={
+            "choices": [{"message": {"content": json.dumps(result)}}],
+            "usage": {"prompt_tokens": 20, "completion_tokens": 10, "total_tokens": 30},
+        })
 
     model = make_deepseek_model()
     await model.client.aclose()
@@ -57,6 +60,7 @@ async def test_text_flow_with_deepseek(runtime, monkeypatch):
         project_id = project["project_id"]
         state = await runtime.services.projects.get(project_id)
         assert state["status"] == "awaiting_decision", state.get("last_error")
+        assert [(run["node"], run["tokens"]) for run in state["node_stats"]] == [("propose_topics", 30)]
         batch = (await runtime.services.topics.list_batches(project_id))[0]
         topics = {item["title"]: item for item in batch["topics"]}
         assert set(topics) == {"候选题0", "候选题1", "候选题2"}
@@ -78,6 +82,7 @@ async def test_text_flow_with_deepseek(runtime, monkeypatch):
         await drain_worker(runtime)
         state = await runtime.services.projects.get(project_id)
         revised = await runtime.services.manuscripts.get(state["latest_manuscript"]["id"])
+        assert sum(run["tokens"] for run in state["node_stats"]) == 90
         assert revised["version_no"] == 2
         assert revised["body"] == draft["body"]
         assert revised["check_result"]["passed"]

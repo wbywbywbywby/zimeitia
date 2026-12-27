@@ -103,6 +103,16 @@ const stages = {
   publications_registered: [4, '导出与发布']
 }
 
+export function nodeLabel(node) {
+  const stage = {
+    choose_topic: 'resume_topic_selection',
+    review_draft: 'resume_draft_review',
+    await_retry: 'resume_generation_retry',
+    review_release: 'resume_release_preview'
+  }[node] || node
+  return stages[stage]?.[1] || node
+}
+
 export function progress(project) {
   if (project.status === 'failed') return [stages[project.current_stage]?.[0] ?? 1, '任务失败']
   if (project.status === 'published') return [4, '已发布']

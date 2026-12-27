@@ -7,6 +7,7 @@ import httpx
 from PIL import Image, ImageOps
 
 from app.config import Settings
+from app.core.usage import record_usage
 
 
 def _response_ids(response: httpx.Response, data=None) -> tuple[str | None, str | None]:
@@ -87,6 +88,7 @@ class QwenImage:
             )
             response.raise_for_status()
             data = response.json()
+            record_usage(data)
             if self.native:
                 parts = data["output"]["choices"][0]["message"]["content"]
                 url = httpx.URL(next(part["image"] for part in parts if "image" in part))

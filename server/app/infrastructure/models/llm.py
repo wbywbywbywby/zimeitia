@@ -15,6 +15,7 @@ from app.config import Settings
 from app.core import prompts
 from app.core.clinical import HEALTH_TOPIC, strip_generic_advice
 from app.core.errors import DomainError
+from app.core.usage import record_usage
 
 
 def compact_summary(text: str, limit: int = 108) -> str:
@@ -284,7 +285,9 @@ class OpenAICompatibleLLM:
             raise DomainError("llm_api_error", f"文字模型返回 HTTP {response.status_code}，{message}", status_code=502)
 
         try:
-            choice = response.json()["choices"][0]
+            data = response.json()
+            record_usage(data)
+            choice = data["choices"][0]
             if choice.get("finish_reason") == "length":
                 raise DomainError("llm_truncated", "文字模型输出超出长度限制，请缩短创作要求", status_code=502)
             result = json.loads(choice["message"]["content"])

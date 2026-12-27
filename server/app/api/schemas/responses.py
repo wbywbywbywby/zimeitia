@@ -64,8 +64,16 @@ class Release(Record):
     wechat_product_id: str
 
 
+class NodeStats(BaseModel):
+    node: str
+    duration_ms: float
+    tokens: int
+    incomplete: bool
+
+
 # 进度页通过 pending_action 和 allowed_actions 确定当前能提交什么操作。
 class Progress(Record):
+    node_stats: list[NodeStats]
     brand_id: str
     thread_id: str
     current_stage: str

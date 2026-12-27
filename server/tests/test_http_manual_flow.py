@@ -39,6 +39,11 @@ async def test_http_to_postgres_worker_graph_and_manual_exports(client, runtime)
     await approve_current(client, runtime, project_id)
     state = await progress(client, project_id)
     assert state["pending_action"]["type"] == "release_preview"
+    nodes = [run["node"] for run in state["node_stats"]]
+    assert nodes.count("verify_draft") == 2
+    assert nodes.count("choose_topic") == 1
+    assert {"build_xhs", "build_wechat"} <= set(nodes)
+    assert all(run["duration_ms"] >= 0 and run["tokens"] == 0 for run in state["node_stats"])
     release_id = state["latest_release"]["id"]
     preview = (await client.get(f"/api/v1/releases/{release_id}/preview")).json()
     assert preview["source_version_id"] == second_draft["id"]

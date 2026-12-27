@@ -1,7 +1,7 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { PawPrint, Plus, Folder, FilePenLine, ListChecks, BookOpenCheck, Images, Package, Check, ArrowRight, RefreshCw, LoaderCircle, CircleAlert, PanelLeft, ChevronRight } from '@lucide/vue'
-import { api, loadTask, progress, projects, storage, downloadZip } from './api'
+import { api, loadTask, nodeLabel, progress, projects, storage, downloadZip } from './api'
 import Credentials from './Credentials.vue'
 import Brief from './Brief.vue'
 import Review from './Review.vue'
@@ -282,6 +282,21 @@ onUnmounted(() => {
             <span><Check v-if="stage[0] > index" /><component :is="icon" v-else /></span>{{ label }}
           </div>
         </nav>
+        <details v-if="project" :key="project.id" class="node-stats">
+          <summary>节点耗时与 Token 用量</summary>
+          <table v-if="project.node_stats?.length">
+            <thead><tr><th>节点</th><th>耗时</th><th>Token</th></tr></thead>
+            <tbody>
+              <tr v-for="(run, index) in project.node_stats" :key="index">
+                <td>{{ nodeLabel(run.node) }} <small>{{ run.node }}</small></td>
+                <td>{{ run.duration_ms }} ms</td>
+                <td v-if="run.incomplete && !run.tokens">未上报</td>
+                <td v-else>{{ run.incomplete ? '≥ ' : '' }}{{ run.tokens.toLocaleString() }}</td>
+              </tr>
+            </tbody>
+          </table>
+          <p v-else class="muted">暂无节点执行记录</p>
+        </details>
         <div v-if="listError || error" class="notice warn" role="alert"><CircleAlert />{{ listError || error }}</div>
         <section v-if="!authorized" class="panel waiting">
           <p v-if="listError">请检查侧边栏的访问凭据，或刷新项目列表。</p>

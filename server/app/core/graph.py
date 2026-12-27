@@ -7,13 +7,17 @@ LangGraph 工作流定义模块。
 """
 
 from functools import wraps
+from time import perf_counter
 
 from langgraph.checkpoint.base import BaseCheckpointSaver
+from langgraph.errors import GraphInterrupt
 from langgraph.graph import END, START, StateGraph
+from psycopg.types.json import Jsonb
 
 from app.core.nodes import evidence, outputs, publishing, review, topics, writing
 from app.core.services.container import Services
 from app.core.state import AgentState
+from app.core.usage import token_counts
 
 
 # 节点名称供边和检查点引用。右侧是 nodes/ 中的实际处理函数。
@@ -66,7 +70,29 @@ def build_graph(services: Services, checkpointer: BaseCheckpointSaver):
             # 等待节点的上游已将项目标记为等待人工决定。此时写入 running 会覆盖待办状态。
             if _name not in {"choose_topic", "review_draft", "await_retry", "review_release"}:
                 await services.projects.mark_stage(state["project_id"], _name)
-            return await _function(state, services)
+            counts = []
+            context = token_counts.set(counts)
+            started = perf_counter()
+            paused = False
+            try:
+                return await _function(state, services)
+            except GraphInterrupt:
+                # 人工确认后会重新执行该节点，只记录恢复后的执行。
+                paused = True
+                raise
+            finally:
+                token_counts.reset(context)
+                if not paused:
+                    stats = {
+                        "node": _name,
+                        "duration_ms": round((perf_counter() - started) * 1000, 2),
+                        "tokens": sum(count for count in counts if count is not None),
+                        "incomplete": None in counts,
+                    }
+                    await services.db.execute(
+                        "UPDATE workflow_runs SET node_stats = node_stats || %s WHERE project_id = %s",
+                        (Jsonb([stats]), state["project_id"]),
+                    )
         builder.add_node(name, staged)
     builder.add_conditional_edges(
         # 新任务从选题开始。重新预览时复用已完成的稿件和成品。

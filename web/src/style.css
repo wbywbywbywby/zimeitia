@@ -114,6 +114,12 @@ nav .current, nav .done { color: var(--accent); font-weight: 600 }
 nav .current span { color: white; background: var(--accent); border-color: var(--accent) }
 nav .done span { background: #dff1ec; border-color: transparent }
 nav .done:not(:last-child)::after { background: #8ebdb1 }
+.node-stats { margin-bottom: 20px; font-size: 14px }
+.node-stats summary { cursor: pointer; color: var(--accent); font-weight: 550 }
+.node-stats table { width: 100%; margin-top: 10px; border-collapse: collapse; background: white; font-variant-numeric: tabular-nums }
+.node-stats th, .node-stats td { padding: 8px 12px; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap }
+.node-stats :first-child:is(th, td) { text-align: left; white-space: normal; overflow-wrap: anywhere }
+.node-stats small { font-size: 12px; margin-left: 6px }
 .panel { padding: 30px 36px; border: 1px solid var(--line); background: white; border-radius: 14px; box-shadow: 0 2px 6px #1b363b04; overflow-wrap: anywhere }
 .brief { display: grid; gap: 22px }
 .brief .actions { margin: 2px 0 0 }
